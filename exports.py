@@ -23,7 +23,7 @@ class Options:
     language: str = "all"
 
     def __post_init__(self):
-        if self.kind not in ("video", "audio", "subtitle"):
+        if self.kind not in ("video", "audio", "subtitle", "speech"):
             raise HTTPException(400, "不支持的下载类型")
         if type(self.height) is not int or self.height not in (0, 360, 480, 720, 1080, 1440, 2160):
             raise HTTPException(400, "不支持的画质")

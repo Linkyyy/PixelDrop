@@ -310,3 +310,63 @@ body::before {
   .modes button:first-child { margin-left: 0; }
   .progress-info, #summary { font-size: 13px; }
 }
+
+.mode-row, .subtitle-method, #speech-info span {
+  display: flex;
+  align-items: center;
+}
+.mode-row { justify-content: space-between; margin: -5px 0 14px; }
+.mode-row .modes { margin: 0; }
+.subtitle-method { gap: 2px; background: #121337; padding: 3px; border-radius: 10px; }
+.subtitle-method button {
+  font-size: 14px;
+  color: var(--muted);
+  padding: 7px 14px;
+  border-radius: 8px;
+}
+.subtitle-method button[aria-pressed=true] {
+  color: white; background: #443b80; box-shadow: inset 0 0 0 1px #b8a5ff42;
+}
+#speech-options { display: grid; grid-template-columns: 1fr 1.12fr .82fr; gap: 14px; margin-top: 15px; }
+#speech-options label { position: relative; font-size: 13px; color: var(--muted); }
+#speech-options select {
+  display: block;
+  background: #ffffff0a;
+  border: 1px solid var(--edge);
+  color: white;
+  height: 46px;
+  border-radius: 11px;
+  font-size: 16px;
+  margin-top: 6px;
+  padding: 0 35px 0 14px;
+}
+#speech-options select:hover { border-color: #ada3ff99; }
+#speech-options svg { pointer-events: none; position: absolute; bottom: 14px; right: 13px; width: 17px; height: 17px; }
+#speech-info { display: grid; align-content: center; gap: 3px; font-size: 14px; }
+#speech-info span { gap: 6px; color: #d6d1ff; }
+#speech-info svg { width: 16px; height: 16px; }
+#speech-info small { color: #b4b1d5; font-size: 13px; }
+.speech-mode + .platforms { text-shadow: 0 1px 5px #0e0a36; }
+.speech-mode + .platforms::before { background: radial-gradient(ellipse, #160e4acc, transparent 75%); }
+@media (max-width: 660px) {
+  .mode-row { margin: 0 0 12px; flex-wrap: wrap; gap: 10px; }
+  .mode-row .modes { width: 100%; }
+  .modes button, .subtitle-method button { flex: 1; }
+  .subtitle-method { width: 100%; }
+  .subtitle-method button { font-size: 13px; }
+  #speech-options { gap: 7px; grid-template-columns: 1fr 1.22fr .76fr; margin-top: 12px; }
+  #speech-options select { padding: 0 18px 0 9px; font-size: 14px; height: 42px; }
+  #speech-options svg { right: 6px; bottom: 14px; width: 14px; height: 14px; }
+  #speech-info, #speech-info small { font-size: 12px; }
+  #speech-info span { gap: 3px; }
+  #speech-info svg { display: none; }
+  .options.speech { grid-template-columns: 1fr 1.1fr; }
+  .options.speech .primary { font-size: 14px; gap: 4px; }
+  body:has(.speech-mode) main { margin-top: max(14px, calc(31svh - 223px)); }
+  body:has(.speech-mode) #converter { margin-top: 44px; }
+}
+@media (max-width: 370px) {
+  #speech-options select { font-size: 12px; padding-left: 5px; }
+  .options.speech .primary svg { display: none; }
+  #speech-info, #speech-info small { font-size: 11px; }
+}

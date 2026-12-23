@@ -3,6 +3,10 @@ const inputOptions = [
   "-protocol_whitelist", "file",
   "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpeg,mpegts,flv,ogg,asf,aac,mp3,flac,wav",
 ];
+const speechRate = 16000;
+const speechSeconds = 2 * 60 * 60;
+const maxPcmBytes = speechRate * speechSeconds * Float32Array.BYTES_PER_ELEMENT;
+class SpeechTooLong extends Error {}
 
 function inspect(core, name, data) {
   core.FS.writeFile(name, new Uint8Array(data), { canOwn: true });
@@ -10,11 +14,42 @@ function inspect(core, name, data) {
   // This core can return -1 on a successful probe. Read the generated stream list.
   core.ffprobe(
     "-v", "error", ...inputOptions, "-i", name, "-show_entries",
-    "stream=codec_name,codec_type,width,height,pix_fmt:stream_disposition=attached_pic:stream_side_data=rotation",
+    "format=duration:stream=codec_name,codec_type,width,height,pix_fmt,duration:stream_disposition=attached_pic:stream_side_data=rotation",
     "-of", "json", "-o", metadata,
   );
   core.reset();
-  return JSON.parse(core.FS.readFile(metadata, { encoding: "utf8" })).streams;
+  return JSON.parse(core.FS.readFile(metadata, { encoding: "utf8" }));
+}
+
+function extractSpeech(core) {
+  // Stream PCM directly into the transferable buffer to avoid a second full-size copy.
+  const pcm = new ArrayBuffer(0, { maxByteLength: maxPcmBytes });
+  const output = pcm.resizable ? "/dev/pcm" : "speech.raw";
+  if (pcm.resizable) {
+    const bytes = new Uint8Array(pcm);
+    const device = core.FS.makedev(128, 0);
+    core.FS.registerDevice(device, {
+      open(stream) { stream.seekable = false; },
+      write(stream, source, offset, length, position) {
+        if (position + length > maxPcmBytes) throw new SpeechTooLong();
+        pcm.resize(position + length);
+        bytes.set(source.subarray(offset, offset + length), position);
+        return length;
+      },
+    });
+    core.FS.mkdev(output, device);
+  }
+
+  const status = core.exec(
+    "-v", "error", ...inputOptions, "-i", "video", "-map", "0:a:0", "-vn",
+    "-ac", "1", "-ar", String(speechRate), "-c:a", "pcm_f32le", "-f", "f32le",
+    "-fs", String(maxPcmBytes + 1), output,
+  );
+  if (status !== 0) throw new Error("PCM decoding failed");
+  if (pcm.resizable) return pcm;
+  // Older browsers use the virtual filesystem. Enforce the cap even without metadata.
+  if (core.FS.stat(output).size > maxPcmBytes) throw new SpeechTooLong();
+  return core.FS.readFile(output).buffer;
 }
 
 function convertAudio(core, bitrate) {
@@ -59,23 +94,29 @@ function convertVideo(core, video, audio, height, separate) {
 self.onmessage = async ({ data: { video, audio, height = 0, kind, bitrate = 192 } }) => {
   let error = "无法加载转换组件，请刷新页面后重试。";
   try {
-    const audioOnly = kind === "audio";
-    if (audioOnly && ![128, 192, 320].includes(bitrate)) {
+    const speech = kind === "speech";
+    const audioOnly = kind === "audio" || speech;
+    if (kind === "audio" && ![128, 192, 320].includes(bitrate)) {
       self.postMessage({ error: "请选择 128、192 或 320 kbps 的音频码率。" });
       return;
     }
     self.postMessage({ progress: 0 });
-    importScripts("/ffmpeg-core.js");
-    const assets = btoa(JSON.stringify({ wasmURL: "/ffmpeg-core.wasm" }));
-    const core = await self.createFFmpegCore({ mainScriptUrlOrBlob: "/ffmpeg-core.js#" + assets });
-    error = "无法读取视频，请检查文件是否完整或尝试其他画质。";
-    const streams = inspect(core, "video", audioOnly && audio ? audio : video);
+    // Speech also works in the Python-only installation without an npm build.
+    const base = speech ? "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/" : "/";
+    importScripts(base + "ffmpeg-core.js");
+    const assets = btoa(JSON.stringify({ wasmURL: base + "ffmpeg-core.wasm" }));
+    const core = await self.createFFmpegCore({ mainScriptUrlOrBlob: base + "ffmpeg-core.js#" + assets });
+    error = speech ? "无法读取音视频文件，请检查文件是否完整。" : "无法读取视频，请检查文件是否完整或尝试其他画质。";
+    const { streams, format } = inspect(core, "video", audioOnly && audio ? audio : video);
     const v = streams.find(s => s.codec_type === "video" && !s.disposition?.attached_pic);
-    const a = (!audioOnly && audio ? inspect(core, "audio", audio) : streams)
+    const a = (!audioOnly && audio ? inspect(core, "audio", audio).streams : streams)
       .find(s => s.codec_type === "audio");
     if (audioOnly && !a) {
       self.postMessage({ error: "视频中没有可提取的音轨。" });
       return;
+    }
+    if (speech && (format?.duration > speechSeconds || a.duration > speechSeconds)) {
+      throw new SpeechTooLong();
     }
     if (!audioOnly && (!v?.width || !v.height || (audio && !a))) throw new Error("missing stream");
 
@@ -89,12 +130,18 @@ self.onmessage = async ({ data: { video, audio, height = 0, kind, bitrate = 192 
         self.postMessage({ progress: percent });
       }
     });
-    const result = audioOnly ? convertAudio(core, bitrate) : convertVideo(core, v, a, height, Boolean(audio));
+    let result;
+    if (speech) {
+      error = "无法提取语音，请尝试更短的音视频文件。";
+      result = extractSpeech(core);
+    } else {
+      result = audioOnly ? convertAudio(core, bitrate) : convertVideo(core, v, a, height, Boolean(audio));
+    }
     if (!result.byteLength) throw new Error("empty output");
     self.postMessage({ progress: 100 });
     self.postMessage({ result }, [result]);
-  } catch {
-    self.postMessage({ error });
+  } catch (err) {
+    self.postMessage({ error: err instanceof SpeechTooLong ? "文件时长超过 2 小时，请先截短文件。" : error });
   } finally {
     self.close();
   }

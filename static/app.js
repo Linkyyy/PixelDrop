@@ -7,9 +7,11 @@ const file = $("file");
 const local = $("local");
 const progress = form.querySelector("progress");
 const actionHeaders = { "X-PixelDrop": "1" };
-const inBrowser = typeof window.browserConvert === "function";
-const maxMB = inBrowser ? 128 : 512;
-const uploadLimit = maxMB * 1024 ** 2;
+const inBrowser = document.documentElement.hasAttribute("data-browser-conversion");
+const methods = document.querySelectorAll("[data-method]");
+const speechMode = () => kind === "subtitle" && (localMode || method === "speech");
+const sizeLimitMB = () => inBrowser || speechMode() ? 128 : 512;
+let method = "speech";
 let localMode = false;
 let selectedFile = null;
 let active = null;
@@ -20,6 +22,8 @@ const modeLabels = {
     intro: "粘贴视频链接，一键转换并下载高清视频" },
   audio: { title: "视频转", format: "MP3", icon: "music", action: "下载音频",
     intro: "粘贴视频链接，提取并下载 MP3 音频" },
+  speech: { title: "语音转", format: "字幕", icon: "captions", action: "识别并下载",
+    intro: "在浏览器中识别中文、日语或英语，生成原文字幕" },
   subtitle: { title: "下载", format: "字幕", icon: "captions", action: "下载字幕",
     intro: "下载日语、中文或英语字幕，也可打包下载" },
 };
@@ -27,29 +31,47 @@ const modeLabels = {
 function selectKind(next) {
   if (active) return;
   kind = next;
-  const labels = modeLabels[kind];
+  const speech = speechMode();
+  const labels = modeLabels[speech ? "speech" : kind];
+  $("speech-options").hidden = $("speech-info").hidden = !speech;
+  $("actions").classList.toggle("speech", speech);
+  form.classList.toggle("speech-mode", speech);
+  document.querySelector(".subtitle-method").hidden = localMode || kind !== "subtitle";
+  for (const button of methods) button.setAttribute("aria-pressed", button.dataset.method === method);
+  if (!selectedFile) $("choose").textContent = speech ? "选择或拖入音频、视频文件" : "点击选择或拖入本地视频";
   for (const button of modes) {
-    button.hidden = localMode && button.dataset.kind === "subtitle";
     button.setAttribute("aria-pressed", button.dataset.kind === kind);
   }
   $("headline").textContent = labels.title;
   $("format").textContent = labels.format;
-  $("tagline").textContent = localMode
-    ? (inBrowser ? "视频在浏览器内转换，无需上传（最大 128 MB）" : `上传本地视频，转换为 ${labels.format}（最大 512 MB）`)
-    : labels.intro;
+  let tagline = labels.intro;
+  if (localMode) {
+    tagline = inBrowser ? "视频在浏览器内转换，无需上传（最大 128 MB）" : `上传本地视频，转换为 ${labels.format}（最大 512 MB）`;
+    if (speech) tagline = "音视频文件留在本机，支持中文、日语和英语";
+  }
+  $("tagline").textContent = tagline;
   $("convert").querySelector("span").textContent = labels.action;
   $("task-icon").firstElementChild.setAttribute("href", "#" + labels.icon);
   $("resolution").parentElement.hidden = kind !== "video";
   $("bitrate").parentElement.hidden = kind !== "audio";
-  $("language").parentElement.hidden = kind !== "subtitle";
+  $("language").parentElement.hidden = kind !== "subtitle" || speech;
   showForm();
 }
 
+for (const button of methods) button.onclick = () => {
+  method = button.dataset.method;
+  selectKind("subtitle");
+};
+$("speech-model").onchange = () => {
+  const size = { tiny: 45, base: 80, small: 250 }[$("speech-model").value];
+  $("model-size").textContent = `首次加载模型约 ${size} MB`;
+};
+$("speech-model").onchange();
 for (const button of modes) button.onclick = () => selectKind(button.dataset.kind);
 
 function setBusy(busy) {
   local.disabled = busy;
-  for (const button of modes) button.disabled = busy;
+  for (const button of [...modes, ...methods]) button.disabled = busy;
 }
 
 function showError(message = "") {
@@ -58,13 +80,14 @@ function showError(message = "") {
 }
 
 function showFile(video) {
+  if (video?.type.startsWith("audio/") && kind === "video") selectKind("subtitle");
   selectedFile = video;
-  $("choose").textContent = video ? video.name : "点击选择或拖入本地视频";
+  $("choose").textContent = video ? video.name : speechMode() ? "选择或拖入音频、视频文件" : "点击选择或拖入本地视频";
   $("choose").classList.toggle("selected", !!video);
   $("clear").hidden = !video;
   file.value = "";
-  if (video && (!video.size || video.size > uploadLimit)) {
-    showError(video.size ? `本地视频不能超过 ${maxMB} MB` : "文件为空，请重新选择视频");
+  if (video && (!video.size || video.size > sizeLimitMB() * 1024 ** 2)) {
+    showError(video.size ? `本地文件不能超过 ${sizeLimitMB()} MB` : "文件为空，请重新选择视频");
   } else {
     showError();
   }
@@ -72,7 +95,7 @@ function showFile(video) {
 
 function setMode(isLocal) {
   localMode = isLocal;
-  selectKind(isLocal && kind === "subtitle" ? "video" : kind);
+  selectKind(kind);
   $("source-icon").firstElementChild.setAttribute("href", isLocal ? "#movie" : "#link");
   local.querySelector("use").setAttribute("href", isLocal ? "#link" : "#upload");
   local.querySelector("span").textContent = isLocal ? "链接转换" : "本地转换";
@@ -118,6 +141,7 @@ url.oninput = () => {
   showError();
 };
 $("clear").onclick = () => {
+  clearSpeechCache();
   if (localMode) return showFile(null);
   url.value = "";
   url.oninput();
@@ -197,6 +221,7 @@ function completed(job) {
   active = null;
   setBusy(false);
   $("title").textContent = filename(job);
+  $("reset").textContent = speechMode() ? "调整设置" : "继续下载";
   $("stage").textContent = "已生成 · " + describe(job.size);
   $("summary").hidden = !job.summary;
   $("summary").textContent = job.summary || "";
@@ -204,7 +229,7 @@ function completed(job) {
   progress.hidden = $("cancel").hidden = true;
   $("finished").hidden = false;
   const link = $("download-again");
-  link.href = inBrowser ? job.id : jobPath(job.id) + "/file";
+  link.href = job.browser ? job.id : jobPath(job.id) + "/file";
   link.download = filename(job);
   link.querySelector("span").textContent = "下载 " + job.extension.toUpperCase();
   saveRecords([job, ...readRecords()].slice(0, 32));
@@ -236,7 +261,7 @@ form.onsubmit = async (event) => {
   event.preventDefault();
   if (active) return;
   if (localMode && !selectedFile) return file.click();
-  if (localMode && (!selectedFile.size || selectedFile.size > uploadLimit)) return showFile(selectedFile);
+  if (localMode && (!selectedFile.size || selectedFile.size > sizeLimitMB() * 1024 ** 2)) return showFile(selectedFile);
   if (!localMode && !url.value.trim()) {
     url.focus();
     return showError("请先粘贴视频链接");
@@ -249,13 +274,18 @@ form.onsubmit = async (event) => {
   $("task").hidden = $("cancel").hidden = progress.hidden = false;
   $("summary").hidden = true;
   $("title").textContent = localMode ? selectedFile.name : "正在解析视频链接";
-  updateProgress(localMode ? "正在上传视频" : "正在提交任务", 0);
+  updateProgress(speechMode() ? "正在准备音频" : localMode ? "正在上传视频" : "正在提交任务", 0);
   const options = { kind };
   if (kind === "video") options.height = Number($("resolution").value);
   if (kind === "audio") options.bitrate = Number($("bitrate").value);
-  if (kind === "subtitle") options.language = $("language").value;
+  if (speechMode()) {
+    options.kind = "speech";
+    options.language = $("speech-language").value;
+    options.model = $("speech-model").value;
+    options.format = $("speech-format").value;
+  } else if (kind === "subtitle") options.language = $("language").value;
   try {
-    if (inBrowser) {
+    if (inBrowser || speechMode()) {
       const job = await browserConvert(localMode ? selectedFile : url.value.trim(), options, task.signal);
       if (!task.signal.aborted) completed(job);
       return;
@@ -287,7 +317,7 @@ $("cancel").onclick = () => {
 };
 $("reset").onclick = () => {
   showForm();
-  $("clear").click();
+  if (!speechMode()) $("clear").click();
 };
 
 const historyKey = "pixelDrop.recent";
@@ -295,12 +325,18 @@ let memory = [];
 function saveRecords(items) {
   memory = items;
   if (inBrowser) return;
-  try { localStorage.setItem(historyKey, JSON.stringify(items)); } catch {}
+  try { localStorage.setItem(historyKey, JSON.stringify(items.filter(item => !item.browser))); } catch {}
 }
 function readRecords() {
   let items = memory;
   if (!inBrowser) {
-    try { items = JSON.parse(localStorage.getItem(historyKey)) || memory; } catch {}
+    try {
+      const saved = JSON.parse(localStorage.getItem(historyKey));
+      if (Array.isArray(saved)) {
+        items = [...memory.filter(item => item.browser), ...saved.filter(item => !item?.browser)]
+          .sort((a, b) => b.expires - a.expires);
+      }
+    } catch {}
   }
   return Array.isArray(items) ? items.filter(item => item?.expires * 1000 > Date.now()) : [];
 }
@@ -326,12 +362,12 @@ function renderHistory() {
     again.onclick = async () => {
       try {
         if (item.expires * 1000 <= Date.now()) throw new Error();
-        if (!inBrowser) {
+        if (!item.browser) {
           const data = await request(jobPath(item.id));
           if (data.state !== "ready") throw new Error();
         }
         const link = document.createElement("a");
-        link.href = inBrowser ? item.id : jobPath(item.id) + "/file";
+        link.href = item.browser ? item.id : jobPath(item.id) + "/file";
         link.download = filename(item);
         link.click();
       } catch {
@@ -344,6 +380,7 @@ function renderHistory() {
   }
 }
 $("forget").onclick = () => {
+  clearSpeechCache();
   saveRecords([]);
   renderHistory();
 };

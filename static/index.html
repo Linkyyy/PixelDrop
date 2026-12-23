@@ -7,6 +7,7 @@
   <meta name="theme-color" content="#090932">
   <link rel="icon" href="/logo.svg">
   <link rel="stylesheet" href="/style.css">
+  <script src="/browser.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -42,21 +43,54 @@
   </div>
   <form id="converter" novalidate>
     <img class="cat" src="/cat.svg" alt="" width="68" height="46">
-    <div class="modes" role="group" aria-label="下载类型">
-      <button type="button" data-kind="video" aria-pressed="true"><svg><use href="#movie"/></svg>视频</button>
-      <button type="button" data-kind="audio" aria-pressed="false"><svg><use href="#music"/></svg>音频</button>
-      <button type="button" data-kind="subtitle" aria-pressed="false"><svg><use href="#captions"/></svg>字幕</button>
+    <div class="mode-row">
+      <div class="modes" role="group" aria-label="下载类型">
+        <button type="button" data-kind="video" aria-pressed="true"><svg><use href="#movie"/></svg>视频</button>
+        <button type="button" data-kind="audio" aria-pressed="false"><svg><use href="#music"/></svg>音频</button>
+        <button type="button" data-kind="subtitle" aria-pressed="false"><svg><use href="#captions"/></svg>字幕</button>
+      </div>
+      <div class="subtitle-method" role="group" aria-label="字幕来源" hidden>
+        <button type="button" data-method="speech" aria-pressed="true">Whisper 识别</button>
+        <button type="button" data-method="platform" aria-pressed="false">平台字幕</button>
+      </div>
     </div>
     <div id="source">
       <div class="input-wrap">
         <svg id="source-icon"><use href="#link"/></svg>
         <input id="url" type="text" inputmode="url" autocomplete="off" spellcheck="false" maxlength="4096" placeholder="在这里粘贴视频链接…" aria-label="视频链接">
         <button id="choose" class="ellipsis" type="button" hidden>点击选择或拖入本地视频</button>
-        <input type="file" id="file" accept="video/*,.mkv,.flv,.avi,.mov,.webm,.wmv" hidden>
+        <input type="file" id="file" accept="video/*,audio/*,.mkv,.flv,.avi,.mov,.webm,.wmv,.m4a,.flac,.ogg" hidden>
         <button type="button" id="clear" aria-label="清空" hidden><svg><use href="#close"/></svg></button>
         <button type="button" id="paste"><svg><use href="#clipboard"/></svg><span>粘贴</span></button>
       </div>
-      <div class="options">
+      <div id="speech-options" hidden>
+        <label>识别语言
+          <select id="speech-language">
+            <option value="auto">自动识别</option>
+            <option value="zh">中文</option><option value="ja">日语</option><option value="en">英语</option>
+          </select>
+          <svg><use href="#chevron"/></svg>
+        </label>
+        <label>模型
+          <select id="speech-model">
+            <option value="tiny">Tiny · 极速</option>
+            <option value="base" selected>Base · 均衡</option>
+            <option value="small">Small · 精准</option>
+          </select>
+          <svg><use href="#chevron"/></svg>
+        </label>
+        <label>字幕格式
+          <select id="speech-format">
+            <option value="srt">SRT</option><option value="txt">TXT</option>
+          </select>
+          <svg><use href="#chevron"/></svg>
+        </label>
+      </div>
+      <div class="options" id="actions">
+        <div id="speech-info" hidden>
+          <span><svg><use href="#shield"/></svg>本机识别 · 无需 API Key</span>
+          <small id="model-size"></small>
+        </div>
         <label class="select-wrap"><svg><use href="#quality"/></svg>
           <select id="resolution" aria-label="选择画质">
             <option value="0">最佳画质</option><option value="2160">4K · 2160p</option>
@@ -109,7 +143,9 @@
   <ol>
     <li><b>复制视频链接</b><p>在 YouTube、哔哩哔哩、TikTok、X（Twitter）或 Vimeo 的单个公开视频页面，选择「分享」并复制链接。也可以点「本地转换」或拖入视频文件。</p></li>
     <li><b>选择下载类型</b><p>视频保存为 MP4，指定画质时不会放大原画面。音频保存为 MP3，可选择 128、192 或 320 kbps。提高比特率不能恢复源音频已丢失的细节。</p></li>
-    <li><b>下载日、中、英字幕</b><p>粘贴在线视频链接后选择「字幕」。单个语言下载为 SRT，「三语打包」会将可获取的字幕放进 ZIP。优先使用人工字幕，平台自动生成或翻译的字幕会标注「自动」。不支持提取画面内嵌文字。</p></li>
+    <li><b>语音识别</b><p>「字幕」默认使用 Whisper，从中文、日语和英语中判断主要语言，按原语言生成带时间轴的 SRT 或纯文本 TXT。识别不准时可手动指定语言。本地音视频只在设备上处理，在线链接由服务器获取音轨。</p>
+    <p>首次使用从 Hugging Face 和 jsDelivr 加载模型与组件。浏览器会尽量缓存模型。识别时请保持页面打开，内存不足可选 Tiny。识别输入最大 128 MB。</p></li>
+    <li><b>平台字幕</b><p>链接已有字幕时可选「平台字幕」，直接下载可用的单语 SRT 或三语 ZIP，无需加载模型。</p></li>
     <li><b>转换并下载</b><p>完成后会自动下载文件。如浏览器拦截了下载，可再次点击下载按钮。文件保留 30 分钟，可在本浏览器的「下载记录」中重新下载。</p></li>
   </ol>
   <p class="notice">仅处理有权下载的视频，最长 2 小时。在线源文件和输出文件上限均为 2 GB，本地上传上限 512 MB。直播、付费、加密或需登录的视频不受支持。平台限制或服务器网络设置也可能影响下载。</p>

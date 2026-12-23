@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 import media_engine as media
+from api.convert import convert as convert_stream
 from exports import MEDIA_TYPES, Options, safe_title, subtitle_file
 from sources import video_url
 
@@ -140,13 +141,21 @@ async def protect(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Content-Security-Policy"] = "default-src 'self'; object-src 'none'; base-uri 'none'"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' "
+        "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/ "
+        "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/; worker-src 'self' blob:; "
+        "connect-src 'self' https://cdn.jsdelivr.net https://huggingface.co "
+        "https://*.huggingface.co https://*.hf.co; object-src 'none'; base-uri 'none'"
+    )
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
     return response
 
 
 def reserve(options: Options) -> Job:
+    if options.kind == "speech":
+        raise HTTPException(400, "语音识别请使用 /api/convert")
     if sum(j.state == "working" for j in jobs.values()) >= MAX_JOBS or len(jobs) >= MAX_STORED:
         raise HTTPException(429, "当前任务较多，请稍后重试")
     if options.kind != "subtitle" and shutil.disk_usage(app.state.root).free < 4 * 1024**3:
@@ -154,6 +163,13 @@ def reserve(options: Options) -> Job:
     job = Job(Path(tempfile.mkdtemp(dir=app.state.root)), options)
     jobs[job.key] = job
     return job
+
+
+@app.post("/api/convert")
+def speech(request: Request, data: dict):
+    if data.get("kind") != "speech":
+        raise HTTPException(400, "此接口仅用于语音识别")
+    return convert_stream(request, data)
 
 
 @app.post("/api/jobs", status_code=202)
