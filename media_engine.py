@@ -15,6 +15,8 @@ import requests
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import YoutubeDLError
 
+from bilibili import BiliVideoError, PublicBiliBiliIE
+
 MAX_DURATION = 7200
 MAX_BYTES = 2 * 1024**3
 AUDIO_BITRATES = (128, 192, 320)
@@ -42,13 +44,16 @@ def _resolve_short_link(url):
     if urlsplit(url).hostname != "b23.tv":
         return url
     # Do not enable yt-dlp's generic URL downloader just to follow a short link.
-    with requests.get(url, timeout=12, stream=True, allow_redirects=False) as response:
-        target = urlsplit(response.headers.get("Location", ""))
-    video = re.fullmatch(r"/video/(BV[A-Za-z0-9]{10}|av\d+)/?", target.path, re.I)
+    try:
+        with requests.get(url, timeout=12, stream=True, allow_redirects=False) as response:
+            target = urlsplit(response.headers.get("Location", ""))
+    except (requests.RequestException, ValueError) as exc:
+        raise MediaError("无法连接 B 站短链接服务，请粘贴视频的 BV 号或完整网址。") from exc
+    video = re.fullmatch(r"/(?:s/)?video/(BV[A-Za-z0-9]{10}|av[0-9]+)/?", target.path, re.I)
     if target.hostname not in {"www.bilibili.com", "m.bilibili.com", "bilibili.com"} or not video:
-        raise MediaError("无法展开 B 站短链接，请粘贴视频页面的完整链接。")
+        raise MediaError("无法展开 B 站短链接，请粘贴视频的 BV 号或完整网址。")
     part = parse_qs(target.query).get("p", [""])[0]
-    suffix = f"?p={part}" if part.isdecimal() else ""
+    suffix = f"?p={part}" if re.fullmatch("[1-9][0-9]{0,4}", part) else ""
     return f"https://www.bilibili.com/video/{video[1]}{suffix}"
 
 
@@ -67,18 +72,29 @@ def _check_media(info, *, incomplete=False):
     _check_size(info.get("filesize") or 0)
 
 
-def _public_error(error):
+def _public_error(error, *, bilibili=False):
     reason = str(error).lower()
+    if "geo-restricted" in reason or "not available in your country" in reason:
+        return "视频已下架或在服务器所在地区不可用。"
+    if "rate limit" in reason or "429" in reason or "too many requests" in reason:
+        return "平台暂时限制了请求频率，请稍后再试。"
     if "timed out" in reason or "proxy" in reason or "connect" in reason:
         return "服务器无法连接视频平台，请检查网络或稍后重试。"
     if "private" in reason or "login" in reason or "sign in" in reason:
         return "平台要求登录或验证身份，请使用无需登录的公开视频链接。"
     if "drm" in reason:
         return "不支持受 DRM 保护的视频。"
-    if "429" in reason or "too many requests" in reason:
-        return "平台暂时限制了请求频率，请稍后再试。"
+    if bilibili:
+        if any(code in reason for code in ("http error 412", "http error 418", "video info: 352")):
+            return "B 站暂时限制了服务器访问，请稍后重试。已有文件可用「本地转换」。"
+        if "no video formats" in reason or "requested format" in reason:
+            return "B 站未返回可下载的音视频流，请确认视频可公开播放。"
+        if "initial state" in reason or "invalid play info" in reason:
+            return "B 站页面缺少播放信息，请稍后重试。"
     if "403" in reason or "forbidden" in reason:
         return "平台拒绝了访问，请确认视频公开可用或稍后重试。"
+    if bilibili:
+        return "未能从 B 站读取视频，请确认可在未登录时观看，或稍后重试。"
     return "获取视频失败，请确认链接有效且视频可公开访问。"
 
 
@@ -101,11 +117,18 @@ def _extract(url, *, download=False, **options):
         "logger": logging.Logger("yt_dlp", level=logging.CRITICAL),
         **options,
     }
+    url = _resolve_short_link(url)
+    bilibili = urlsplit(url).hostname == "www.bilibili.com"
     try:
         with YoutubeDL(settings) as ydl:
-            info = ydl.extract_info(_resolve_short_link(url), download=download)
+            # Platform subtitles need the original extractor's subtitle lookup.
+            if bilibili and not settings.get("writesubtitles"):
+                ydl.add_info_extractor(PublicBiliBiliIE())
+            info = ydl.extract_info(url, download=download)
+    except BiliVideoError as exc:
+        raise MediaError(str(exc)) from exc
     except (YoutubeDLError, OSError, requests.RequestException) as exc:
-        raise MediaError(_public_error(exc)) from exc
+        raise MediaError(_public_error(exc, bilibili=bilibili)) from exc
     if info and "entries" in info:
         info = next(iter(info["entries"]), None)
     if not info:

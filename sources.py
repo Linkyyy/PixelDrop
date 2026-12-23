@@ -6,6 +6,8 @@ from urllib.parse import parse_qs, urlsplit
 def video_url(value: str) -> str:
     if len(value) > 4096:
         raise ValueError("链接过长，请重新复制视频链接")
+    if re.fullmatch(r"(?i:bv)[a-zA-Z0-9]{10}", value.strip()):
+        return f"https://www.bilibili.com/video/BV{value.strip()[2:]}/"
     # Mobile share actions often put descriptive text around the URL.
     match = re.search(r"""https?://[^\s<>"'，。！？、；【】（）]+""", value, re.I)
     if not match:
@@ -30,10 +32,10 @@ def video_url(value: str) -> str:
         if re.fullmatch(r"[a-zA-Z0-9_-]{11}", key):
             return f"https://www.youtube.com/watch?v={key}"
     elif host in {"bilibili.com", "m.bilibili.com"}:
-        if re.fullmatch(r"/video/(?:BV[a-zA-Z0-9]{10}|av[0-9]+)", path):
+        if m := re.fullmatch(r"/(?:s/)?video/(BV[a-zA-Z0-9]{10}|av[0-9]+)", path):
             page = query.get("p", [""])[0]
             suffix = f"?p={page}" if re.fullmatch("[1-9][0-9]{0,4}", page) else ""
-            return f"https://www.bilibili.com{path}/{suffix}"
+            return f"https://www.bilibili.com/video/{m[1]}/{suffix}"
     elif host == "b23.tv" and re.fullmatch("/[a-zA-Z0-9_-]{3,32}", path):
         return f"https://b23.tv{path}"
     elif host in {"x.com", "twitter.com", "mobile.twitter.com"}:
