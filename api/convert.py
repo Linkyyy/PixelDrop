@@ -4,8 +4,9 @@ import tempfile
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 
+from exports import MEDIA_TYPES, Options, safe_title, subtitle_file
 from media_engine import MediaError, _extract
 from sources import video_url
 
@@ -36,7 +37,7 @@ def select_tracks(context):
         raise MediaError("没有可用的视频流，请尝试其他链接。")
 
 
-def fetch_tracks(url, height, directory):
+def fetch_tracks(url, options, directory):
     sizes = {}
 
     def check_size(event):
@@ -44,16 +45,20 @@ def fetch_tracks(url, height, directory):
         if sum(sizes.values()) > MAX_INPUT:
             raise MediaError(TOO_LARGE)
 
+    audio = options.kind == "audio"
+    height = options.height
+    sort = ["abr", "+size"] if audio else [
+        f"height:{height}" if height else "height", "vcodec:h264", "acodec:aac",
+    ]
     info = _extract(
-        url, download=True, format=select_tracks,
+        url, download=True, format="ba/b" if audio else select_tracks,
         outtmpl=str(directory / "%(autonumber)s.%(ext)s"),
-        format_sort=[f"height:{height}" if height else "height", "vcodec:h264", "acodec:aac"],
-        format_sort_force=True, fixup="never", progress_hooks=[check_size],
+        format_sort=sort, format_sort_force=True, fixup="never", progress_hooks=[check_size],
     )
     paths = [Path(f["filepath"]) for f in info.get("requested_downloads", []) if f.get("filepath")]
     if not paths or len(paths) > 2 or any(not p.is_file() for p in paths):
         raise MediaError("视频下载失败，请稍后重试。")
-    return info.get("title") or "视频", paths
+    return safe_title(info.get("title") or "视频"), paths
 
 
 class TrackResponse(StreamingResponse):
@@ -89,16 +94,25 @@ class TrackResponse(StreamingResponse):
 def convert(request: Request, data: dict):
     if request.headers.get("x-pixeldrop") != "1":
         raise HTTPException(403, "无效的请求")
-    height = data.get("height", 0)
-    if type(height) is not int or height not in {0, 360, 480, 720, 1080, 1440, 2160}:
-        raise HTTPException(400, "不支持的画质")
+    options = Options.from_request(data)
     try:
         url = video_url(data.get("url") if isinstance(data.get("url"), str) else "")
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
+    if options.kind == "subtitle":
+        try:
+            sub = subtitle_file(url, options.language)
+        except MediaError as exc:
+            raise HTTPException(422, str(exc)) from None
+        return Response(sub.content, media_type=MEDIA_TYPES[sub.extension], headers={
+            "Cache-Control": "private, no-store",
+            "X-Title": quote(sub.title),
+            "X-Extension": sub.extension,
+            "X-Summary": quote(sub.summary),
+        })
     temp = tempfile.TemporaryDirectory()
     try:
-        return TrackResponse(temp, *fetch_tracks(url, height, Path(temp.name)))
+        return TrackResponse(temp, *fetch_tracks(url, options, Path(temp.name)))
     except MediaError as exc:
         temp.cleanup()
         raise HTTPException(422, str(exc)) from None

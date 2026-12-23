@@ -3,6 +3,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from contextlib import contextmanager
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -34,6 +35,29 @@ class MediaTests(unittest.TestCase):
         self.assertTrue(stage)
         self.percent.append(percent)
 
+    @contextmanager
+    def serve_samples(self):
+        handler = partial(LocalFiles, directory=str(self.directory))
+        with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                yield f"http://127.0.0.1:{server.server_port}"
+            finally:
+                server.shutdown()
+
+    def assert_mp3(self, path, bitrate):
+        result = subprocess.check_output([
+            "ffprobe", "-v", "error", "-show_streams", "-of", "json", str(path)
+        ])
+        streams = json.loads(result)["streams"]
+        self.assertEqual(path.suffix, ".mp3")
+        self.assertEqual(len(streams), 1)
+        self.assertEqual(streams[0]["codec_name"], "mp3")
+        self.assertEqual(int(streams[0]["bit_rate"]), bitrate * 1000)
+        self.assertGreater(float(streams[0]["duration"]), 0.4)
+        self.assertEqual(self.percent, sorted(self.percent))
+        self.assertEqual(self.percent[-1], 100)
+
     def assert_mp4(self, path, height):
         result = subprocess.check_output([
             "ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)
@@ -64,10 +88,7 @@ class MediaTests(unittest.TestCase):
             str(self.directory / "video.mp4"), "-map", "1:a", "-c:a", "aac",
             str(self.directory / "audio.m4a"),
         ], check=True)
-        handler = partial(LocalFiles, directory=str(self.directory))
-        with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
-            threading.Thread(target=server.serve_forever, daemon=True).start()
-            base = f"http://127.0.0.1:{server.server_port}"
+        with self.serve_samples() as base:
             # Only replace the platform response. yt-dlp selection, downloads, and FFmpeg are real.
             info = {
                 "id": "abcdefghijk", "title": "中文样片", "duration": 0.5,
@@ -77,15 +98,66 @@ class MediaTests(unittest.TestCase):
                 ],
             }
             titles = []
-            try:
-                with patch.object(YoutubeIE, "_real_extract", return_value=info):
-                    self.assertEqual(media.inspect_video(URL)["heights"], [90])
-                    result = media.download_video(URL, 720, self.directory, self.progress,
-                                                  lambda: False, on_title=titles.append)
-            finally:
-                server.shutdown()
+            with patch.object(YoutubeIE, "_real_extract", return_value=info):
+                self.assertEqual(media.inspect_video(URL)["heights"], [90])
+                result = media.download_video(URL, 720, self.directory, self.progress,
+                                              lambda: False, on_title=titles.append)
         self.assertEqual(titles, ["中文样片"])
         self.assert_mp4(result, 90)
+
+    def test_extract_mp3_from_local_video_at_each_bitrate(self):
+        source = self.directory / "clip.mkv"
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:duration=0.5",
+            "-f", "lavfi", "-i", "sine=sample_rate=16000:duration=0.5",
+            "-c:v", "libx264", "-c:a", "aac", str(source),
+        ], check=True)
+        for bitrate in (128, 192, 320):
+            with self.subTest(bitrate=bitrate):
+                self.percent.clear()
+                dest = self.directory / str(bitrate)
+                dest.mkdir()
+                result = media.transcode_audio(source, bitrate, dest, self.progress, lambda: False)
+                self.assert_mp3(result, bitrate)
+
+    def test_audio_download_prefers_standalone_and_falls_back_to_combined(self):
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:duration=0.5",
+            "-f", "lavfi", "-i", "sine=duration=0.5", "-map", "1:a", "-c:a", "aac",
+            str(self.directory / "track.m4a"), "-map", "0:v", "-map", "1:a",
+            "-c:v", "libx264", "-c:a", "aac", str(self.directory / "mixed.mp4"),
+        ], check=True)
+        with self.serve_samples() as base:
+            combined = {"url": f"{base}/mixed.mp4", "vcodec": "avc1", "acodec": "mp4a"}
+            standalone = {"url": f"{base}/track.m4a", "vcodec": "none", "acodec": "mp4a"}
+            for formats, ext in [([combined, standalone], "m4a"), ([combined], "mp4")]:
+                with self.subTest(source=ext):
+                    self.percent.clear()
+                    dest = self.directory / ext
+                    dest.mkdir()
+                    titles = []
+                    info = {"id": "abcdefghijk", "title": "音乐样片", "formats": formats}
+                    with patch.object(YoutubeIE, "_real_extract", return_value=info):
+                        result = media.download_audio(URL, 192, dest, self.progress,
+                                                      lambda: False, on_title=titles.append)
+                    self.assertEqual(titles, ["音乐样片"])
+                    self.assertTrue((dest / f"source.{ext}").is_file())
+                    self.assert_mp3(result, 192)
+
+    def test_reject_silent_video_and_invalid_bitrate(self):
+        source = self.directory / "silent.mp4"
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:duration=0.5",
+            "-c:v", "libx264", str(source),
+        ], check=True)
+        with self.assertRaisesRegex(media.MediaError, "音轨"):
+            media.transcode_audio(source, 192, self.directory, self.progress, lambda: False)
+        with patch("media_engine._extract") as extract:
+            with self.assertRaisesRegex(media.MediaError, "码率"):
+                media.download_audio(URL, 500, self.directory, self.progress, lambda: False)
+            with self.assertRaises(media.Cancelled):
+                media.download_audio(URL, 192, self.directory, self.progress, lambda: True)
+            extract.assert_not_called()
 
     def test_reject_live_and_long_videos(self):
         for data in ({"is_live": True}, {"duration": media.MAX_DURATION + 1}):

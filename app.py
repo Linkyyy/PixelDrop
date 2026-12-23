@@ -5,7 +5,6 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 import logging
 from pathlib import Path
-import re
 import secrets
 import shutil
 import tempfile
@@ -18,12 +17,12 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 import media_engine as media
+from exports import MEDIA_TYPES, Options, safe_title, subtitle_file
 from sources import video_url
 
 STATIC = Path(__file__).parent / "static"
 TTL = 30 * 60
 UPLOAD_LIMIT = 512 * 1024**2
-HEIGHTS = {0, 2160, 1440, 1080, 720, 480, 360}
 MAX_JOBS = 6
 MAX_STORED = 32
 log = logging.getLogger("uvicorn.error")
@@ -32,7 +31,9 @@ log = logging.getLogger("uvicorn.error")
 @dataclass
 class Job:
     directory: Path
-    height: int
+    options: Options
+    extension: str = "mp4"
+    summary: str = ""
     key: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     stop: threading.Event = field(default_factory=threading.Event)
     title: str = "视频"
@@ -49,17 +50,32 @@ class Job:
         self.stage = stage
 
     def set_title(self, name):
-        self.title = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", name)[:80].strip(". ") or "视频"
+        self.title = safe_title(name)
+
+    def convert(self, url):
+        opts = self.options
+        if opts.kind == "subtitle":
+            self.progress(5, "正在获取字幕")
+            sub = subtitle_file(url, opts.language)
+            self.title, self.extension, self.summary = sub.title, sub.extension, sub.summary
+            path = self.directory / ("captions." + sub.extension)
+            path.write_bytes(sub.content)
+            return path
+
+        audio = opts.kind == "audio"
+        self.extension = "mp3" if audio else "mp4"
+        args = opts.bitrate if audio else opts.height, self.directory, self.progress, self.stop.is_set
+        if url:
+            download = media.download_audio if audio else media.download_video
+            return download(url, *args, on_title=self.set_title)
+        transcode = media.transcode_audio if audio else media.transcode_video
+        return transcode(self.directory / "upload", *args)
 
     def run(self, url=None):
         try:
             if self.stop.is_set():
                 raise media.Cancelled()
-            args = self.height, self.directory, self.progress, self.stop.is_set
-            if url:
-                result = media.download_video(url, *args, on_title=self.set_title)
-            else:
-                result = media.transcode_video(self.directory / "upload", *args)
+            result = self.convert(url)
             if self.stop.is_set():
                 raise media.Cancelled()
             self.result = result
@@ -130,14 +146,12 @@ async def protect(request: Request, call_next):
     return response
 
 
-def reserve(height: int) -> Job:
-    if height not in HEIGHTS:
-        raise HTTPException(400, "不支持的画质")
+def reserve(options: Options) -> Job:
     if sum(j.state == "working" for j in jobs.values()) >= MAX_JOBS or len(jobs) >= MAX_STORED:
         raise HTTPException(429, "当前任务较多，请稍后重试")
-    if shutil.disk_usage(app.state.root).free < 4 * 1024**3:
+    if options.kind != "subtitle" and shutil.disk_usage(app.state.root).free < 4 * 1024**3:
         raise HTTPException(503, "服务器存储空间不足，请稍后重试")
-    job = Job(Path(tempfile.mkdtemp(dir=app.state.root)), height)
+    job = Job(Path(tempfile.mkdtemp(dir=app.state.root)), options)
     jobs[job.key] = job
     return job
 
@@ -152,23 +166,23 @@ async def create(request: Request):
         raise HTTPException(400, "请求格式有误") from None
     if not isinstance(data, dict) or not isinstance(data.get("url"), str):
         raise HTTPException(400, "请粘贴视频链接")
-    height = data.get("height", 0)
-    if type(height) is not int:
-        raise HTTPException(400, "不支持的画质")
+    options = Options.from_request(data)
     try:
         url = video_url(data["url"])
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
-    job = reserve(height)
+    job = reserve(options)
     app.state.pool.submit(job.run, url)
     return {"id": job.key}
 
 
 @app.post("/api/uploads", status_code=202)
-async def upload(request: Request, height: int = 0):
+async def upload(request: Request, height: int = 0, kind: str = "video", bitrate: int = 192):
+    if kind == "subtitle":
+        raise HTTPException(400, "请粘贴在线视频链接以下载字幕")
     if int(request.headers.get("content-length", "0")) > UPLOAD_LIMIT:
         raise HTTPException(413, "本地视频不能超过 512 MB")
-    job = reserve(height)
+    job = reserve(Options(kind, height, bitrate))
     job.set_title(Path(unquote(request.headers.get("x-file-name", "视频"))).stem)
     try:
         total = 0
@@ -199,7 +213,8 @@ def lookup(key):
 async def status(key: str):
     job = lookup(key)
     return dict(id=key, state=job.state, title=job.title, progress=job.percent,
-                stage=job.stage, size=job.size, expires=job.expires)
+                stage=job.stage, size=job.size, expires=job.expires,
+                extension=job.extension, summary=job.summary)
 
 
 @app.delete("/api/jobs/{key}")
@@ -215,7 +230,8 @@ class Download(FileResponse):
     """Keep the file alive during transfers, including partial range requests."""
 
     def __init__(self, job):
-        super().__init__(job.result, media_type="video/mp4", filename=job.title + ".mp4")
+        super().__init__(job.result, media_type=MEDIA_TYPES[job.extension],
+                         filename=f"{job.title}.{job.extension}")
         self.job = job
 
     async def __call__(self, scope, receive, send):
@@ -230,7 +246,7 @@ class Download(FileResponse):
 async def download(key: str):
     job = lookup(key)
     if job.state != "ready":
-        raise HTTPException(409, "视频尚未准备好")
+        raise HTTPException(409, "文件尚未准备好")
     return Download(job)
 
 

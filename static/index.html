@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PixelDrop · 视频转 MP4</title>
+  <title>PixelDrop · 视频、音频与字幕下载</title>
   <meta name="theme-color" content="#090932">
   <link rel="icon" href="/logo.svg">
   <link rel="stylesheet" href="/style.css">
@@ -22,6 +22,8 @@
   <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12m0-12L6 18"/></symbol>
   <symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 8 3v7q0 6-8 10-8-4-8-10V5zM8.5 12l2.5 2.5 4.5-5"/></symbol>
   <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5 11-11"/></symbol>
+  <symbol id="music" viewBox="0 0 24 24"><path d="M9 17.5V6l12-3v12"/><ellipse cx="6" cy="17.5" rx="3" ry="2.7"/><ellipse cx="18" cy="15" rx="3" ry="2.7"/></symbol>
+  <symbol id="captions" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M6 12h4m4 0h4M6 16h2m4 0h6"/></symbol>
   <symbol id="movie" viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/></symbol>
   <symbol id="sparkle" viewBox="0 0 16 16"><path fill="currentColor" stroke="none" d="M7 0h2v4h1v2h2v1h4v2h-4v1h-2v2H9v4H7v-4H6v-2H4V9H0V7h4V6h2V4h1z"/></symbol>
 </svg>
@@ -35,11 +37,16 @@
 </header>
 <main>
   <div class="hero">
-    <h1><svg class="spark s1"><use href="#sparkle"/></svg><svg class="spark s2"><use href="#sparkle"/></svg>视频转 <span>MP4</span><svg class="spark s3"><use href="#sparkle"/></svg><svg class="spark s4"><use href="#sparkle"/></svg></h1>
+    <h1><svg class="spark s1"><use href="#sparkle"/></svg><svg class="spark s2"><use href="#sparkle"/></svg><b id="headline">视频转</b> <span id="format">MP4</span><svg class="spark s3"><use href="#sparkle"/></svg><svg class="spark s4"><use href="#sparkle"/></svg></h1>
     <p id="tagline">粘贴视频链接，一键转换并下载高清视频</p>
   </div>
   <form id="converter" novalidate>
     <img class="cat" src="/cat.svg" alt="" width="68" height="46">
+    <div class="modes" role="group" aria-label="下载类型">
+      <button type="button" data-kind="video" aria-pressed="true"><svg><use href="#movie"/></svg>视频</button>
+      <button type="button" data-kind="audio" aria-pressed="false"><svg><use href="#music"/></svg>音频</button>
+      <button type="button" data-kind="subtitle" aria-pressed="false"><svg><use href="#captions"/></svg>字幕</button>
+    </div>
     <div id="source">
       <div class="input-wrap">
         <svg id="source-icon"><use href="#link"/></svg>
@@ -58,17 +65,31 @@
           </select>
           <svg><use href="#chevron"/></svg>
         </label>
-        <button class="primary" id="convert" type="submit"><svg><use href="#download"/></svg>转换并下载</button>
+        <label class="select-wrap" hidden><svg><use href="#music"/></svg>
+          <select id="bitrate" aria-label="选择音频比特率">
+            <option value="320">320 kbps</option><option value="192" selected>192 kbps</option><option value="128">128 kbps</option>
+          </select>
+          <svg><use href="#chevron"/></svg>
+        </label>
+        <label class="select-wrap" hidden><svg><use href="#captions"/></svg>
+          <select id="language" aria-label="选择字幕语言">
+            <option value="all">三语打包</option><option value="ja">日语</option>
+            <option value="zh">中文</option><option value="en">英语</option>
+          </select>
+          <svg><use href="#chevron"/></svg>
+        </label>
+        <button class="primary" id="convert" type="submit"><svg><use href="#download"/></svg><span>转换并下载</span></button>
       </div>
     </div>
     <div id="task" hidden>
-      <div class="task-title"><svg><use href="#movie"/></svg><strong class="ellipsis" id="title"></strong></div>
+      <div class="task-title"><svg id="task-icon"><use href="#movie"/></svg><strong class="ellipsis" id="title"></strong></div>
       <div class="progress-info" role="status"><span id="stage"></span><span id="percent"></span></div>
+      <p id="summary" hidden></p>
       <progress max="100" value="0"></progress>
       <button type="button" id="cancel">取消任务</button>
       <div class="options" id="finished" hidden>
-        <button id="reset" type="button">继续转换</button>
-        <a id="download-again" class="primary" download><svg><use href="#download"/></svg>下载 MP4</a>
+        <button id="reset" type="button">继续下载</button>
+        <a id="download-again" class="primary" download><svg><use href="#download"/></svg><span>下载 MP4</span></a>
       </div>
     </div>
     <p id="error" role="alert" hidden></p>
@@ -87,8 +108,9 @@
   <div class="dialog-title"><h2 id="help-title">使用帮助</h2><button aria-label="关闭"><svg><use href="#close"/></svg></button></div>
   <ol>
     <li><b>复制视频链接</b><p>在 YouTube、哔哩哔哩、TikTok、X（Twitter）或 Vimeo 的单个公开视频页面，选择「分享」并复制链接。也可以点「本地转换」或拖入视频文件。</p></li>
-    <li><b>选择画质</b><p>「最佳画质」保留可获取的最高画质。指定画质时以所选高度为上限，原视频不会被放大。</p></li>
-    <li><b>转换并下载</b><p>完成后会自动下载 MP4。如浏览器拦截了下载，可再次点击下载按钮。文件保留 30 分钟，可在本浏览器的「下载记录」中重新下载。</p></li>
+    <li><b>选择下载类型</b><p>视频保存为 MP4，指定画质时不会放大原画面。音频保存为 MP3，可选择 128、192 或 320 kbps。提高比特率不能恢复源音频已丢失的细节。</p></li>
+    <li><b>下载日、中、英字幕</b><p>粘贴在线视频链接后选择「字幕」。单个语言下载为 SRT，「三语打包」会将可获取的字幕放进 ZIP。优先使用人工字幕，平台自动生成或翻译的字幕会标注「自动」。不支持提取画面内嵌文字。</p></li>
+    <li><b>转换并下载</b><p>完成后会自动下载文件。如浏览器拦截了下载，可再次点击下载按钮。文件保留 30 分钟，可在本浏览器的「下载记录」中重新下载。</p></li>
   </ol>
   <p class="notice">仅处理有权下载的视频，最长 2 小时。在线源文件和输出文件上限均为 2 GB，本地上传上限 512 MB。直播、付费、加密或需登录的视频不受支持。平台限制或服务器网络设置也可能影响下载。</p>
 </dialog>

@@ -13,6 +13,44 @@ const uploadLimit = maxMB * 1024 ** 2;
 let localMode = false;
 let selectedFile = null;
 let active = null;
+let kind = "video";
+const modes = document.querySelectorAll(".modes button");
+const modeLabels = {
+  video: { title: "视频转", format: "MP4", icon: "movie", action: "转换并下载",
+    intro: "粘贴视频链接，一键转换并下载高清视频" },
+  audio: { title: "视频转", format: "MP3", icon: "music", action: "下载音频",
+    intro: "粘贴视频链接，提取并下载 MP3 音频" },
+  subtitle: { title: "下载", format: "字幕", icon: "captions", action: "下载字幕",
+    intro: "下载日语、中文或英语字幕，也可打包下载" },
+};
+
+function selectKind(next) {
+  if (active) return;
+  kind = next;
+  const labels = modeLabels[kind];
+  for (const button of modes) {
+    button.hidden = localMode && button.dataset.kind === "subtitle";
+    button.setAttribute("aria-pressed", button.dataset.kind === kind);
+  }
+  $("headline").textContent = labels.title;
+  $("format").textContent = labels.format;
+  $("tagline").textContent = localMode
+    ? (inBrowser ? "视频在浏览器内转换，无需上传（最大 128 MB）" : `上传本地视频，转换为 ${labels.format}（最大 512 MB）`)
+    : labels.intro;
+  $("convert").querySelector("span").textContent = labels.action;
+  $("task-icon").firstElementChild.setAttribute("href", "#" + labels.icon);
+  $("resolution").parentElement.hidden = kind !== "video";
+  $("bitrate").parentElement.hidden = kind !== "audio";
+  $("language").parentElement.hidden = kind !== "subtitle";
+  showForm();
+}
+
+for (const button of modes) button.onclick = () => selectKind(button.dataset.kind);
+
+function setBusy(busy) {
+  local.disabled = busy;
+  for (const button of modes) button.disabled = busy;
+}
 
 function showError(message = "") {
   $("error").textContent = message;
@@ -34,9 +72,7 @@ function showFile(video) {
 
 function setMode(isLocal) {
   localMode = isLocal;
-  $("tagline").textContent = isLocal
-    ? (inBrowser ? "视频在浏览器内转换，无需上传（最大 128 MB）" : "上传本地视频，转换为 MP4 格式（最大 512 MB）")
-    : "粘贴视频链接，一键转换并下载高清视频";
+  selectKind(isLocal && kind === "subtitle" ? "video" : kind);
   $("source-icon").firstElementChild.setAttribute("href", isLocal ? "#movie" : "#link");
   local.querySelector("use").setAttribute("href", isLocal ? "#link" : "#upload");
   local.querySelector("span").textContent = isLocal ? "链接转换" : "本地转换";
@@ -48,8 +84,6 @@ function setMode(isLocal) {
 
 local.onclick = () => {
   if (active) return;
-  $("task").hidden = true;
-  $("source").hidden = false;
   setMode(!localMode);
   if (localMode) file.click();
   else url.focus();
@@ -75,8 +109,6 @@ window.addEventListener("drop", (event) => {
   event.preventDefault();
   form.classList.remove("dragging");
   if (active || !event.dataTransfer.files[0]) return;
-  $("task").hidden = true;
-  $("source").hidden = false;
   setMode(true);
   showFile(event.dataTransfer.files[0]);
 });
@@ -119,10 +151,10 @@ function updateProgress(stage, percent) {
   progress.value = percent;
 }
 
-function upload(video, height, signal) {
+function upload(video, options, signal) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", "/api/uploads?height=" + height);
+    xhr.open("POST", "/api/uploads?" + new URLSearchParams(options));
     xhr.setRequestHeader("X-PixelDrop", "1");
     xhr.setRequestHeader("X-File-Name", encodeURIComponent(video.name));
     xhr.responseType = "json";
@@ -147,7 +179,7 @@ function describe(size) {
 
 function showForm() {
   active = null;
-  local.disabled = false;
+  setBusy(false);
   $("task").hidden = true;
   $("source").hidden = false;
   showError();
@@ -157,17 +189,24 @@ function jobPath(id) {
   return "/api/jobs/" + encodeURIComponent(id);
 }
 
+function filename(item) {
+  return item.title + "." + (item.extension || "mp4");
+}
+
 function completed(job) {
   active = null;
-  local.disabled = false;
-  $("title").textContent = job.title + ".mp4";
-  $("stage").textContent = "转换完成 · " + describe(job.size);
+  setBusy(false);
+  $("title").textContent = filename(job);
+  $("stage").textContent = "已生成 · " + describe(job.size);
+  $("summary").hidden = !job.summary;
+  $("summary").textContent = job.summary || "";
   $("percent").textContent = "保留 30 分钟";
   progress.hidden = $("cancel").hidden = true;
   $("finished").hidden = false;
   const link = $("download-again");
   link.href = inBrowser ? job.id : jobPath(job.id) + "/file";
-  link.download = job.title + ".mp4";
+  link.download = filename(job);
+  link.querySelector("span").textContent = "下载 " + job.extension.toUpperCase();
   saveRecords([job, ...readRecords()].slice(0, 32));
   link.click();
 }
@@ -205,24 +244,28 @@ form.onsubmit = async (event) => {
   showError();
   const task = new AbortController();
   active = task;
-  local.disabled = true;
+  setBusy(true);
   $("source").hidden = $("finished").hidden = true;
   $("task").hidden = $("cancel").hidden = progress.hidden = false;
+  $("summary").hidden = true;
   $("title").textContent = localMode ? selectedFile.name : "正在解析视频链接";
   updateProgress(localMode ? "正在上传视频" : "正在提交任务", 0);
-  const height = Number($("resolution").value);
+  const options = { kind };
+  if (kind === "video") options.height = Number($("resolution").value);
+  if (kind === "audio") options.bitrate = Number($("bitrate").value);
+  if (kind === "subtitle") options.language = $("language").value;
   try {
     if (inBrowser) {
-      const job = await browserConvert(localMode ? selectedFile : url.value.trim(), height, task.signal);
+      const job = await browserConvert(localMode ? selectedFile : url.value.trim(), options, task.signal);
       if (!task.signal.aborted) completed(job);
       return;
     }
     const result = localMode
-      ? await upload(selectedFile, height, task.signal)
+      ? await upload(selectedFile, options, task.signal)
       : await request("/api/jobs", {
           method: "POST",
           headers: { ...actionHeaders, "Content-Type": "application/json" },
-          body: JSON.stringify({ url: url.value.trim(), height }),
+          body: JSON.stringify({ url: url.value.trim(), ...options }),
         });
     task.id = result.id;
     if (task.signal.aborted) return stopJob(task.id);
@@ -272,7 +315,7 @@ function renderHistory() {
     row.className = "history-item";
     const info = document.createElement("div");
     info.className = "ellipsis";
-    info.textContent = item.title + ".mp4";
+    info.textContent = filename(item);
     const detail = document.createElement("small");
     const expires = new Date(item.expires * 1000).toLocaleTimeString("zh-CN", {
       hour: "2-digit", minute: "2-digit",
@@ -289,7 +332,7 @@ function renderHistory() {
         }
         const link = document.createElement("a");
         link.href = inBrowser ? item.id : jobPath(item.id) + "/file";
-        link.download = item.title + ".mp4";
+        link.download = filename(item);
         link.click();
       } catch {
         detail.textContent = "文件已失效或网络不可用";

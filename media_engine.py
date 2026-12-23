@@ -1,4 +1,4 @@
-"""Single public video extraction and local MP4 conversion."""
+"""Single public video extraction and local MP4 or MP3 conversion."""
 
 import json
 import logging
@@ -17,9 +17,10 @@ from yt_dlp.utils import YoutubeDLError
 
 MAX_DURATION = 7200
 MAX_BYTES = 2 * 1024**3
+AUDIO_BITRATES = (128, 192, 320)
 # Do not accept manifests or playlists that could load other network or local files.
 LOCAL_INPUT = ["-protocol_whitelist", "file", "-format_whitelist",
-               "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpeg,mpegts,flv,ogg,asf"]
+               "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpeg,mpegts,flv,ogg,asf,aac,mp3,flac,wav"]
 Progress = Callable[[float, str], None]
 Cancellation = Callable[[], bool]
 
@@ -126,16 +127,24 @@ def inspect_video(url: str) -> dict:
     }
 
 
-def download_video(url: str, height: int, directory: Path, progress: Progress,
-                   cancelled: Cancellation, on_title: Callable[[str], None] | None = None) -> Path:
+def _check_bitrate(bitrate):
+    if type(bitrate) is not int or bitrate not in AUDIO_BITRATES:
+        raise MediaError("请选择 128、192 或 320 kbps 的音频码率。")
+
+
+def _download_source(url, directory, progress, cancelled, on_title, *, height=0, audio_only=False):
     _check_cancel(cancelled)
-    progress(1, "正在获取视频")
+    label = "音频" if audio_only else "视频"
+    progress(1, f"正在获取{label}")
     sizes = {}
     downloaded = 0
 
     def validate(info, *, incomplete=False):
         _check_cancel(cancelled)
         _check_media(info)
+        formats = info.get("formats")
+        if audio_only and formats and all(f.get("acodec") == "none" for f in formats):
+            raise MediaError("视频中没有可提取的音轨。")
         if not incomplete and on_title and info.get("title"):
             on_title(info["title"])
 
@@ -149,24 +158,41 @@ def download_video(url: str, height: int, directory: Path, progress: Progress,
         fraction = min(sizes[name] / total, 1) if total else int(event["status"] == "finished")
         # A separate audio stream follows video-only formats.
         stream = event.get("info_dict") or {}
-        if stream.get("vcodec") == "none":
+        if not audio_only and stream.get("vcodec") == "none":
             fraction = 0.9 + fraction * 0.1
         elif stream.get("acodec") == "none":
             fraction *= 0.9
         downloaded = max(downloaded, fraction)
-        progress(3 + 74 * downloaded, "正在下载视频")
+        progress(3 + 74 * downloaded, f"正在下载{label}")
 
+    # Prefer a standalone audio track so MP3 jobs need not fetch the full video.
+    options = {"format": "ba/b", "format_sort": ["abr", "+size"]} if audio_only else {
+        "format_sort": [f"height:{height}" if height else "height", "vcodec:h264", "acodec:aac"],
+        "merge_output_format": "mkv",
+    }
     info = _extract(
         url, download=True, outtmpl=str(directory / "source.%(ext)s"),
-        format_sort=[f"height:{height}" if height else "height", "vcodec:h264", "acodec:aac"],
-        format_sort_force=True, merge_output_format="mkv", progress_hooks=[on_download],
-        match_filter=validate,
+        format_sort_force=True, progress_hooks=[on_download], match_filter=validate, **options,
     )
     _check_cancel(cancelled)
     downloads = info.get("requested_downloads") or []
     if not downloads or not downloads[0].get("filepath"):
-        raise MediaError("视频下载未完成，请稍后重试。")
-    return transcode_video(Path(downloads[0]["filepath"]), height, directory,
+        raise MediaError(f"{label}下载未完成，请稍后重试。")
+    return Path(downloads[0]["filepath"])
+
+
+def download_video(url: str, height: int, directory: Path, progress: Progress,
+                   cancelled: Cancellation, on_title: Callable[[str], None] | None = None) -> Path:
+    source = _download_source(url, directory, progress, cancelled, on_title, height=height)
+    return transcode_video(source, height, directory,
+                           lambda value, stage: progress(78 + 0.22 * value, stage), cancelled)
+
+
+def download_audio(url: str, bitrate: int, directory: Path, progress: Progress,
+                   cancelled: Cancellation, on_title: Callable[[str], None] | None = None) -> Path:
+    _check_bitrate(bitrate)
+    source = _download_source(url, directory, progress, cancelled, on_title, audio_only=True)
+    return transcode_audio(source, bitrate, directory,
                            lambda value, stage: progress(78 + 0.22 * value, stage), cancelled)
 
 
@@ -174,14 +200,14 @@ def _measure_duration(source):
     # Streamed WebM/MKV files can omit duration. Scan packet timestamps without decoding.
     scan = subprocess.run([
         "ffmpeg", "-nostdin", "-nostats", "-v", "error", "-progress", "pipe:1",
-        *LOCAL_INPUT, "-i", str(source), "-map", "0:V:0", "-map", "0:a:0?",
+        *LOCAL_INPUT, "-i", str(source), "-map", "0:V:0?", "-map", "0:a:0?",
         "-c", "copy", "-f", "null", "-",
     ], capture_output=True, timeout=30, check=True)
     times = re.findall(rb"out_time_us=(\d+)", scan.stdout)
     return max((int(value) for value in times), default=0) / 1_000_000
 
 
-def _probe(source):
+def _probe(source, audio_only):
     probe = subprocess.run([
         "ffprobe", "-v", "error", *LOCAL_INPUT, "-show_entries",
         "format=duration:stream=codec_type,codec_name,width,height,pix_fmt:"
@@ -193,7 +219,9 @@ def _probe(source):
     video = next((s for s in streams if s["codec_type"] == "video"
                   and not s.get("disposition", {}).get("attached_pic")), None)
     audio = next((s for s in streams if s["codec_type"] == "audio"), {})
-    if not video or not video.get("width") or not video.get("height"):
+    if audio_only and not audio:
+        raise MediaError("视频中没有可提取的音轨。")
+    if not audio_only and (not video or not video.get("width") or not video.get("height")):
         raise MediaError("文件中没有有效的视频轨道。")
     duration = float(data.get("format", {}).get("duration", 0)) or _measure_duration(source)
     if not math.isfinite(duration) or duration <= 0:
@@ -202,12 +230,12 @@ def _probe(source):
     return video, audio, duration
 
 
-def _convert(command, duration, progress, cancelled):
+def _convert(command, duration, progress, cancelled, kind):
     # Read FFmpeg progress independently so cancellation also works on Windows pipes.
     def read_progress(pipe):
         for line in pipe:
             if match := re.match(rb"out_time_us=(\d+)", line):
-                progress(min(99, int(match[1]) / duration / 10000), "正在转换 MP4")
+                progress(min(99, int(match[1]) / duration / 10000), f"正在转换 {kind}")
 
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
         reader = threading.Thread(target=read_progress, args=(proc.stdout,))
@@ -224,40 +252,51 @@ def _convert(command, duration, progress, cancelled):
                 proc.kill()
             reader.join()
         if proc.returncode:
-            raise MediaError("MP4 转换失败，请尝试其他画质或视频。")
+            raise MediaError(f"{kind} 转换失败，请尝试其他设置或视频。")
 
 
-def transcode_video(source: Path, height: int, directory: Path, progress: Progress,
-                    cancelled: Cancellation) -> Path:
-    """Convert a local video. The caller owns an isolated working directory."""
+def _mp4_options(video, audio, height):
+    rotation = next((s["rotation"] for s in video.get("side_data_list", []) if "rotation" in s), 0)
+    original = video["width"] if rotation % 180 else video["height"]
+    output = min(height or original, original) // 2 * 2
+    copy_video = (video.get("codec_name") == "h264" and video.get("pix_fmt") == "yuv420p"
+                  and original == output and video["width"] % 2 == 0)
+    options = ["-map", "0:V:0", "-map", "0:a:0?"]
+    if copy_video:
+        options += ["-c:v", "copy"]
+    else:
+        options += ["-vf", f"scale=-2:{output}", "-c:v", "libx264", "-threads", "2",
+                    "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "21"]
+    if audio.get("codec_name") == "aac":
+        options += ["-c:a", "copy"]
+    else:
+        options += ["-c:a", "aac", "-b:a", "160k"]
+    return options + ["-movflags", "+faststart"]
+
+
+def _transcode(source, directory, progress, cancelled, *, height=0, bitrate=None):
+    """The caller owns an isolated working directory for each conversion."""
     _check_cancel(cancelled)
-    progress(0, "正在转换 MP4")
-    target = directory / "converted.mp4"
+    audio_only = bitrate is not None
+    kind = "MP3" if audio_only else "MP4"
+    progress(0, f"正在转换 {kind}")
+    target = directory / f"converted.{kind.lower()}"
     try:
         _check_size(source.stat().st_size)
-        video, audio, duration = _probe(source)
-        rotation = next((s["rotation"] for s in video.get("side_data_list", []) if "rotation" in s), 0)
-        original = video["width"] if rotation % 180 else video["height"]
-        output = min(height or original, original) // 2 * 2
-        copy_video = (video.get("codec_name") == "h264" and video.get("pix_fmt") == "yuv420p"
-                      and original == output and video["width"] % 2 == 0)
+        video, audio, duration = _probe(source, audio_only)
         command = [
             "ffmpeg", "-nostdin", "-v", "error", "-progress", "pipe:1",
             "-filter_threads", "2", "-threads", "2", *LOCAL_INPUT,
-            "-i", str(source), "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1",
+            "-i", str(source), "-map_metadata", "-1", "-map_chapters", "-1",
         ]
-        if copy_video:
-            command += ["-c:v", "copy"]
+        if audio_only:
+            command += ["-map", "0:a:0", "-vn", "-c:a", "libmp3lame",
+                        "-b:a", f"{bitrate}k", "-ar", "44100"]
         else:
-            command += ["-vf", f"scale=-2:{output}", "-c:v", "libx264", "-threads", "2",
-                        "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "21"]
-        if audio.get("codec_name") == "aac":
-            command += ["-c:a", "copy"]
-        else:
-            command += ["-c:a", "aac", "-b:a", "160k"]
+            command += _mp4_options(video, audio, height)
         # FFmpeg can exit successfully at the file-size limit. Reject any such partial output.
-        command += ["-movflags", "+faststart", "-fs", str(MAX_BYTES + 1), "-n", str(target)]
-        _convert(command, duration, progress, cancelled)
+        command += ["-fs", str(MAX_BYTES + 1), "-n", str(target)]
+        _convert(command, duration, progress, cancelled, kind)
         _check_size(target.stat().st_size)
     except FileNotFoundError as exc:
         raise MediaError("缺少视频源文件或 FFmpeg 组件。") from exc
@@ -266,3 +305,14 @@ def transcode_video(source: Path, height: int, directory: Path, progress: Progre
     _check_cancel(cancelled)
     progress(100, "转换完成")
     return target
+
+
+def transcode_video(source: Path, height: int, directory: Path, progress: Progress,
+                    cancelled: Cancellation) -> Path:
+    return _transcode(source, directory, progress, cancelled, height=height)
+
+
+def transcode_audio(source: Path, bitrate: int, directory: Path, progress: Progress,
+                    cancelled: Cancellation) -> Path:
+    _check_bitrate(bitrate)
+    return _transcode(source, directory, progress, cancelled, bitrate=bitrate)
