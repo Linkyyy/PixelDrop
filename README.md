@@ -2,6 +2,17 @@
 
 中文视频转换网站。页面使用原生 HTML、CSS 和 JavaScript，FastAPI 接收任务，yt-dlp 解析公开视频，FFmpeg 合并音视频并输出支持快速播放的 MP4。前端字体、图标和背景均随项目提供。
 
+## 部署到 Vercel
+
+[使用 Vercel 导入 Linkyyy/videoDownload](https://vercel.com/new/import?s=https%3A%2F%2Fgithub.com%2FLinkyyy%2FvideoDownload)
+
+在 Vercel 选择此 GitHub 仓库，根目录保留为仓库根目录，框架预设选 Other，使用仓库内的 vercel.json。点击 Deploy。无需配置网站运行密钥，请勿将用于管理部署的 Vercel Token 放入网站配置。授权 Git 集成后，main 的新提交可触发重新部署。
+
+- Vercel 通过 npm run build 生成 dist，使用 api/convert.py 处理单个链接请求。函数临时获取视频和可选音轨，流式传给浏览器并清理临时文件。浏览器用 FFmpeg.wasm 合并和转码，本地文件不会上传。首次使用需加载约 31 MB 的转换组件。
+- 在线版每次输入上限 128 MiB，记录只在当前标签页保留，刷新即清空。实际可处理大小受函数超时、临时空间、流式响应、浏览器内存和平台访问限制影响。部分 YouTube 视频需要运行时支持 JavaScript 或登录，可能无法获取。大文件建议使用下面的本机版。
+- 公开部署会消耗流量和函数配额，建议在 Vercel 开启访问保护和请求限流。部署后用有权下载的公开视频验证外站访问。
+- 本地检查在线版构建可运行 `npm ci` 和 `npm run build`。浏览器组件使用 [@ffmpeg/core 0.12.10](https://www.npmjs.com/package/@ffmpeg/core/v/0.12.10)，见 [上游源码及构建说明](https://github.com/ffmpegwasm/ffmpeg.wasm) 和 [GPL-2.0](static/GPL-2.0.txt)。
+
 ## 在自己的电脑上启动
 
 准备 Python 3.11 或更高版本、带 libx264 的 FFmpeg（包括 ffprobe），以及 Node.js 22 或 24。请确保这些命令在终端中可用。YouTube 的部分视频需要 JavaScript 运行时。预留至少 4 GB 临时磁盘空间。
@@ -32,7 +43,7 @@ py -m venv .venv
 
 仅用于你拥有或获准下载的视频，请遵守平台条款。项目不提供登录、付费内容、直播或 DRM 视频下载。
 
-## 网络、存储和部署
+## 本机版网络、存储和部署
 
 - **联网的是运行 Python 的电脑或服务器。** 它需要访问对应站点、API 和媒体 CDN。遇到代理返回 403 时请检查部署环境的出站访问权限。即使普通网页可打开，平台仍可能要求登录、限制地区或拒绝数据中心 IP。遇到站点接口变化时，可以在虚拟环境里运行 `python -m pip install -U "yt-dlp[default]"` 并重启服务。
 - 本地转换会上传文件到运行服务的机器。如希望视频留在自己的电脑上，请在本机运行。最长 2 小时，本地上传最大 512 MiB，在线源和最终文件各限 2 GiB。生成的 MP4 保留 30 分钟，正常停服即清理。清空记录只移除本浏览器的记录。下载地址带随机访问凭证，请勿分享。

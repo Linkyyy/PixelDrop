@@ -7,7 +7,9 @@ const file = $("file");
 const local = $("local");
 const progress = form.querySelector("progress");
 const actionHeaders = { "X-PixelDrop": "1" };
-const uploadLimit = 512 * 1024 ** 2;
+const inBrowser = typeof window.browserConvert === "function";
+const maxMB = inBrowser ? 128 : 512;
+const uploadLimit = maxMB * 1024 ** 2;
 let localMode = false;
 let selectedFile = null;
 let active = null;
@@ -24,7 +26,7 @@ function showFile(video) {
   $("clear").hidden = !video;
   file.value = "";
   if (video && (!video.size || video.size > uploadLimit)) {
-    showError(video.size ? "本地视频不能超过 512 MB" : "文件为空，请重新选择视频");
+    showError(video.size ? `本地视频不能超过 ${maxMB} MB` : "文件为空，请重新选择视频");
   } else {
     showError();
   }
@@ -33,7 +35,7 @@ function showFile(video) {
 function setMode(isLocal) {
   localMode = isLocal;
   $("tagline").textContent = isLocal
-    ? "上传本地视频，转换为 MP4 格式（最大 512 MB）"
+    ? (inBrowser ? "视频在浏览器内转换，无需上传（最大 128 MB）" : "上传本地视频，转换为 MP4 格式（最大 512 MB）")
     : "粘贴视频链接，一键转换并下载高清视频";
   $("source-icon").firstElementChild.setAttribute("href", isLocal ? "#movie" : "#link");
   local.querySelector("use").setAttribute("href", isLocal ? "#link" : "#upload");
@@ -164,7 +166,8 @@ function completed(job) {
   progress.hidden = $("cancel").hidden = true;
   $("finished").hidden = false;
   const link = $("download-again");
-  link.href = jobPath(job.id) + "/file";
+  link.href = inBrowser ? job.id : jobPath(job.id) + "/file";
+  link.download = job.title + ".mp4";
   saveRecords([job, ...readRecords()].slice(0, 32));
   link.click();
 }
@@ -209,6 +212,11 @@ form.onsubmit = async (event) => {
   updateProgress(localMode ? "正在上传视频" : "正在提交任务", 0);
   const height = Number($("resolution").value);
   try {
+    if (inBrowser) {
+      const job = await browserConvert(localMode ? selectedFile : url.value.trim(), height, task.signal);
+      if (!task.signal.aborted) completed(job);
+      return;
+    }
     const result = localMode
       ? await upload(selectedFile, height, task.signal)
       : await request("/api/jobs", {
@@ -243,11 +251,14 @@ const historyKey = "pixelDrop.recent";
 let memory = [];
 function saveRecords(items) {
   memory = items;
+  if (inBrowser) return;
   try { localStorage.setItem(historyKey, JSON.stringify(items)); } catch {}
 }
 function readRecords() {
   let items = memory;
-  try { items = JSON.parse(localStorage.getItem(historyKey)) || memory; } catch {}
+  if (!inBrowser) {
+    try { items = JSON.parse(localStorage.getItem(historyKey)) || memory; } catch {}
+  }
   return Array.isArray(items) ? items.filter(item => item?.expires * 1000 > Date.now()) : [];
 }
 
@@ -271,11 +282,14 @@ function renderHistory() {
     again.textContent = "下载";
     again.onclick = async () => {
       try {
-        const data = await request(jobPath(item.id));
-        if (data.state !== "ready") throw new Error();
+        if (item.expires * 1000 <= Date.now()) throw new Error();
+        if (!inBrowser) {
+          const data = await request(jobPath(item.id));
+          if (data.state !== "ready") throw new Error();
+        }
         const link = document.createElement("a");
-        link.href = jobPath(item.id) + "/file";
-        link.download = "";
+        link.href = inBrowser ? item.id : jobPath(item.id) + "/file";
+        link.download = item.title + ".mp4";
         link.click();
       } catch {
         detail.textContent = "文件已失效或网络不可用";

@@ -1,0 +1,10 @@
+{
+  "name": "pixeldrop",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@ffmpeg/core": "0.12.10"
+  }
+}
