@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PixelDrop · 视频转 MP4</title>
+  <meta name="theme-color" content="#090932">
+  <link rel="icon" href="/logo.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="history" viewBox="0 0 24 24"><path d="M3 4v5h5M3.5 9a9 9 0 1 1 .2 7M12 7v5l3.5 2.5"/></symbol>
+  <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 4.3 2.7c-.9.5-1.3 1-1.3 2.2M12 17h.01"/></symbol>
+  <symbol id="link" viewBox="0 0 24 24"><path d="m10 13.8 4-4M8 9l-3.9 3.9a5 5 0 0 0 7 7L15 16M16 15l3.9-3.9a5 5 0 0 0-7-7L9 8"/></symbol>
+  <symbol id="clipboard" viewBox="0 0 24 24"><rect x="8" y="2.5" width="8" height="4" rx="1.4"/><path d="M8 4.5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-13a2 2 0 0 0-2-2h-2"/></symbol>
+  <symbol id="quality" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2.5"/><path d="M8 21h8m-4-3v3"/></symbol>
+  <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/></symbol>
+  <symbol id="upload" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12m0-12L6 18"/></symbol>
+  <symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 8 3v7q0 6-8 10-8-4-8-10V5zM8.5 12l2.5 2.5 4.5-5"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5 11-11"/></symbol>
+  <symbol id="movie" viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/></symbol>
+  <symbol id="sparkle" viewBox="0 0 16 16"><path fill="currentColor" stroke="none" d="M7 0h2v4h1v2h2v1h4v2h-4v1h-2v2H9v4H7v-4H6v-2H4V9H0V7h4V6h2V4h1z"/></symbol>
+</svg>
+<header>
+  <a class="brand" href="/" aria-label="PixelDrop 首页"><img src="/logo.svg" width="40" height="40" alt="">PixelDrop</a>
+  <nav>
+    <button id="local"><svg><use href="#upload"/></svg><span>本地转换</span></button>
+    <button id="records"><svg><use href="#history"/></svg><span>下载记录</span></button>
+    <button id="guide" aria-label="使用帮助"><svg><use href="#help"/></svg><span>使用帮助</span></button>
+  </nav>
+</header>
+<main>
+  <div class="hero">
+    <h1><svg class="spark s1"><use href="#sparkle"/></svg><svg class="spark s2"><use href="#sparkle"/></svg>视频转 <span>MP4</span><svg class="spark s3"><use href="#sparkle"/></svg><svg class="spark s4"><use href="#sparkle"/></svg></h1>
+    <p id="tagline">粘贴视频链接，一键转换并下载高清视频</p>
+  </div>
+  <form id="converter" novalidate>
+    <img class="cat" src="/cat.svg" alt="" width="68" height="46">
+    <div id="source">
+      <div class="input-wrap">
+        <svg id="source-icon"><use href="#link"/></svg>
+        <input id="url" type="text" inputmode="url" autocomplete="off" spellcheck="false" maxlength="4096" placeholder="在这里粘贴视频链接…" aria-label="视频链接">
+        <button id="choose" class="ellipsis" type="button" hidden>点击选择或拖入本地视频</button>
+        <input type="file" id="file" accept="video/*,.mkv,.flv,.avi,.mov,.webm,.wmv" hidden>
+        <button type="button" id="clear" aria-label="清空" hidden><svg><use href="#close"/></svg></button>
+        <button type="button" id="paste"><svg><use href="#clipboard"/></svg><span>粘贴</span></button>
+      </div>
+      <div class="options">
+        <label class="select-wrap"><svg><use href="#quality"/></svg>
+          <select id="resolution" aria-label="选择画质">
+            <option value="0">最佳画质</option><option value="2160">4K · 2160p</option>
+            <option value="1440">2K · 1440p</option><option value="1080">1080p</option>
+            <option value="720">720p</option><option value="480">480p</option><option value="360">360p</option>
+          </select>
+          <svg><use href="#chevron"/></svg>
+        </label>
+        <button class="primary" id="convert" type="submit"><svg><use href="#download"/></svg>转换并下载</button>
+      </div>
+    </div>
+    <div id="task" hidden>
+      <div class="task-title"><svg><use href="#movie"/></svg><strong class="ellipsis" id="title"></strong></div>
+      <div class="progress-info" role="status"><span id="stage"></span><span id="percent"></span></div>
+      <progress max="100" value="0"></progress>
+      <button type="button" id="cancel">取消任务</button>
+      <div class="options" id="finished" hidden>
+        <button id="reset" type="button">继续转换</button>
+        <a id="download-again" class="primary" download><svg><use href="#download"/></svg>下载 MP4</a>
+      </div>
+    </div>
+    <p id="error" role="alert" hidden></p>
+  </form>
+  <div class="platforms" aria-label="支持的视频平台">
+    <span><svg viewBox="0 0 28 20"><rect width="28" height="20" rx="5.8" fill="#ff2541"/><path fill="white" d="M11.3 5.6 19 10l-7.7 4.4z"/></svg>YouTube</span>
+    <span><svg viewBox="0 0 24 24" fill="none" stroke="#ff86b9" stroke-width="2.5"><rect x="2" y="6" width="20" height="15" rx="4"/><path d="m7 2 4 4m6-4-4 4m-5 6v3m8-3v3"/></svg>哔哩哔哩</span>
+    <span><svg viewBox="0 0 24 24"><path id="note" d="M13 2h3.4c.1 3 2.1 5.1 5 5.3v3.4A9 9 0 0 1 16.4 9v7a6.4 6.4 0 1 1-7.5-6.5V13A3 3 0 1 0 13 16z" fill="inherit"/><use href="#note" fill="#fa175a" x="1" y="1"/><use href="#note" fill="#16f6f0" x="-1" y="-1"/><use href="#note" fill="#fff"/></svg>TikTok</span>
+    <span><svg viewBox="0 0 24 24" fill="white"><path d="M2 2h6.4l5.3 7.2L20 2h2L14.6 10.5 22.9 22h-6.4l-5.9-8L3.7 22h-2l8-9.3zm3 1.6 12.2 16.8h2.6L7.5 3.6z" fill-rule="evenodd"/></svg>Twitter</span>
+    <span><svg viewBox="0 0 24 24" fill="#50ccff"><path d="M23.8 7.3C23.7 10 21.9 13.5 18.2 18c-3.3 4-6 5-7.7 4-2-1.2-3.6-7.4-5-12.2-.7-2.4-1.4-2.6-4-.8L0 7.6c3.5-3.3 6-5.4 7.8-5.4 2.6-.2 3.2 2 4 6.3.6 3.3 1.1 6.9 2.4 6.9.8 0 4-4.8 4.1-6.3.2-2.2-1.4-2.4-3.6-1.5C16 3.2 18.4 1 21.1 1.9c2 .4 2.9 2.3 2.7 5.4"/></svg>Vimeo</span>
+  </div>
+</main>
+<footer><svg><use href="#shield"/></svg>请仅下载您拥有版权或已获授权的视频</footer>
+
+<dialog id="help-dialog" aria-labelledby="help-title">
+  <div class="dialog-title"><h2 id="help-title">使用帮助</h2><button aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+  <ol>
+    <li><b>复制视频链接</b><p>在 YouTube、哔哩哔哩、TikTok、X（Twitter）或 Vimeo 的单个公开视频页面，选择「分享」并复制链接。也可以点「本地转换」或拖入视频文件。</p></li>
+    <li><b>选择画质</b><p>「最佳画质」保留可获取的最高画质。指定画质时以所选高度为上限，原视频不会被放大。</p></li>
+    <li><b>转换并下载</b><p>完成后会自动下载 MP4。如浏览器拦截了下载，可再次点击下载按钮。文件保留 30 分钟，可在本浏览器的「下载记录」中重新下载。</p></li>
+  </ol>
+  <p class="notice">仅处理有权下载的视频，最长 2 小时。在线源文件和输出文件上限均为 2 GB，本地上传上限 512 MB。直播、付费、加密或需登录的视频不受支持。平台限制或服务器网络设置也可能影响下载。</p>
+</dialog>
+<dialog id="history-dialog" aria-labelledby="history-title">
+  <div class="dialog-title"><h2 id="history-title">下载记录</h2><button aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+  <div id="list"></div>
+  <div class="history-footer"><span>仅保留本浏览器最近 30 分钟的记录</span><button id="forget">清空记录</button></div>
+</dialog>
+</body>
+</html>

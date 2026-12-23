@@ -1,0 +1,52 @@
+# PixelDrop · 视频转 MP4
+
+中文视频转换网站。页面使用原生 HTML、CSS 和 JavaScript，FastAPI 接收任务，yt-dlp 解析公开视频，FFmpeg 合并音视频并输出支持快速播放的 MP4。前端字体、图标和背景均随项目提供。
+
+## 在自己的电脑上启动
+
+准备 Python 3.11 或更高版本、带 libx264 的 FFmpeg（包括 ffprobe），以及 Node.js 22 或 24。请确保这些命令在终端中可用。YouTube 的部分视频需要 JavaScript 运行时。预留至少 4 GB 临时磁盘空间。
+
+在项目目录打开终端。macOS 或 Linux 运行
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 3000 --no-access-log
+```
+
+Windows PowerShell 运行
+
+```powershell
+py -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 3000 --no-access-log
+```
+
+用浏览器访问 `http://127.0.0.1:3000`。下次启动只需执行最后一行。按 Ctrl+C 停止。请使用单个进程，任务队列和文件索引都在进程内存中。
+
+## 使用方式
+
+1. 粘贴单个视频的分享链接。支持 YouTube（含 Shorts、youtu.be）、哔哩哔哩（含 BV、av、分 P、b23.tv）、X / Twitter、TikTok 和 Vimeo 的常见链接。也可点击「本地转换」或拖入本地视频。
+2. 选择最佳画质或最高 360p 至 2160p。可获取的清晰度由视频源和平台权限决定。转换时不放大画面，兼容的视频或音频会直接复制，其他轨道会转成 H.264、AAC。
+3. 点击「转换并下载」，保持页面打开。可中途取消。完成后浏览器会自动下载，也可点击「下载 MP4」或在「下载记录」中重新下载。
+
+仅用于你拥有或获准下载的视频，请遵守平台条款。项目不提供登录、付费内容、直播或 DRM 视频下载。
+
+## 网络、存储和部署
+
+- **联网的是运行 Python 的电脑或服务器。** 它需要访问对应站点、API 和媒体 CDN。遇到代理返回 403 时请检查部署环境的出站访问权限。即使普通网页可打开，平台仍可能要求登录、限制地区或拒绝数据中心 IP。遇到站点接口变化时，可以在虚拟环境里运行 `python -m pip install -U "yt-dlp[default]"` 并重启服务。
+- 本地转换会上传文件到运行服务的机器。如希望视频留在自己的电脑上，请在本机运行。最长 2 小时，本地上传最大 512 MiB，在线源和最终文件各限 2 GiB。生成的 MP4 保留 30 分钟，正常停服即清理。清空记录只移除本浏览器的记录。下载地址带随机访问凭证，请勿分享。
+- 此配置适合个人使用。服务无用户登录，默认最多同时处理两个任务。对外提供服务前应配置 HTTPS、身份验证、限流、出站网络限制、隔离运行的媒体处理进程和磁盘配额。反向代理需允许上传并保留 Content-Length。剪贴板读取需浏览器授权，可手动粘贴。
+
+## 测试
+
+在项目目录运行
+
+```sh
+.venv/bin/python -m pip install -r requirements-dev.txt
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+测试使用 FFmpeg 生成样片，以本地 HTTP 服务提供分离的音视频流，替换平台元数据响应，执行真实的下载、合并和转码。还覆盖分享链接处理、任务取消、上传、分段下载和过期处理。测试无需公开视频平台账号，不能证明外部平台当前可访问。
+
+Outfit 字体按 SIL Open Font License 授权，见 static/Outfit-LICENSE.txt。
