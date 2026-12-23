@@ -10,6 +10,14 @@ async function fetchTracks(url, options, signal) {
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
+    if (res.status === 422 && data.code === "bili_direct" && data.source && options.kind !== "subtitle") {
+      const { directTracks, publicData } = await import("./bili.mjs");
+      return directTracks(data.source, options, signal, {
+        progress: updateProgress,
+        title: text => { $("title").textContent = text; },
+        manual: (link, label, signal) => readBiliInfo(link, label, signal, publicData),
+      });
+    }
     throw new Error(typeof data.detail === "string" ? data.detail : "服务器无法获取视频，请尝试较短的视频。");
   }
   const title = decodeURIComponent(res.headers.get("X-Title") || "视频");

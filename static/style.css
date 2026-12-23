@@ -370,3 +370,37 @@ body::before {
   .options.speech .primary svg { display: none; }
   #speech-info, #speech-info small { font-size: 11px; }
 }
+
+#bili-step {
+  margin-top: 16px;
+  border-top: 1px solid var(--edge);
+  padding-top: 14px;
+  font-size: 14px;
+  line-height: 1.65;
+}
+.bili-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-block: 12px; }
+.bili-actions > *, #bili-mp4 {
+  min-height: 44px;
+  border: 1px solid #afa0ff5e;
+  border-radius: 10px;
+  background: #9487ff1f;
+  font-size: 14px;
+  font-weight: 600;
+}
+#bili-paste { background: #7653de; }
+#bili-input {
+  display: block;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  width: 100%;
+  padding: 10px;
+  resize: none;
+  font: inherit;
+  font-size: 16px;
+  background: #0e1031;
+  color: white;
+}
+#bili-input::placeholder { color: #a4a0c1; font-size: 14px; }
+#bili-warning { color: #ffadcb; }
+#bili-step small { display: block; margin-top: 7px; font-size: 12px; color: var(--muted); }
+#bili-mp4 { margin-top: 12px; width: 100%; }

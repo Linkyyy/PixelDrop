@@ -77,6 +77,57 @@ function setBusy(busy) {
 function showError(message = "") {
   $("error").textContent = message;
   $("error").hidden = !message;
+  $("bili-mp4").hidden = true;
+  $("bili-mp4").removeAttribute("href");
+}
+
+function readBiliInfo(link, label, signal, publicData) {
+  signal.throwIfAborted();
+  const box = $("bili-input");
+  const paste = $("bili-paste");
+  const open = $("bili-open");
+  $("stage").textContent = "请在本机读取" + label;
+  $("bili-help").textContent = "浏览器无法自动读取。打开 B 站的" + label + "，全选并复制页面文字，再回到这里粘贴。";
+  $("bili-warning").textContent = "";
+  open.href = link;
+  open.textContent = "打开" + label + " ↗";
+  $("bili-step").hidden = false;
+  let abort;
+  return new Promise((resolve, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    const parse = text => {
+      box.value = "";
+      if (text.length > box.maxLength) return reject(new Error("返回的数据太大，请重新获取。"));
+      let result;
+      try {
+        result = JSON.parse(text);
+      } catch {
+        $("bili-warning").textContent = "未读到完整数据。请复制新页面的全部文字。";
+        return;
+      }
+      try { resolve(publicData(result)); } catch (err) { reject(err); }
+    };
+    box.oninput = () => parse(box.value);
+    const read = async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (!signal.aborted && paste.onclick === read) parse(text);
+      } catch {
+        if (!signal.aborted && paste.onclick === read) {
+          $("bili-warning").textContent = "请长按输入框，选择粘贴。";
+          box.focus();
+        }
+      }
+    };
+    paste.onclick = read;
+  }).finally(() => {
+    signal.removeEventListener("abort", abort);
+    $("bili-step").hidden = true;
+    open.removeAttribute("href");
+    box.value = "";
+    paste.onclick = box.oninput = null;
+  });
 }
 
 function showFile(video) {
@@ -304,6 +355,10 @@ form.onsubmit = async (event) => {
     if (task.signal.aborted) return;
     showForm();
     showError(err instanceof TypeError ? "无法连接服务器，请检查网络后重试" : err.message);
+    if (err.mp4) {
+      $("bili-mp4").href = err.mp4;
+      $("bili-mp4").hidden = false;
+    }
   }
 };
 

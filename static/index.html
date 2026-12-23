@@ -120,6 +120,17 @@
       <div class="progress-info" role="status"><span id="stage"></span><span id="percent"></span></div>
       <p id="summary" hidden></p>
       <progress max="100" value="0"></progress>
+      <section id="bili-step" hidden>
+        <p id="bili-help"></p>
+        <div class="bili-actions">
+          <a id="bili-open" target="_blank" rel="noopener noreferrer"></a>
+          <button type="button" id="bili-paste">粘贴并继续</button>
+        </div>
+        <textarea maxlength="2097152" id="bili-input" rows="2" autocomplete="off" spellcheck="false"
+          aria-label="粘贴 B 站公开数据" placeholder="也可长按这里粘贴"></textarea>
+        <p role="alert" id="bili-warning"></p>
+        <small>数据只在本机读取。请勿粘贴登录信息或 Cookie。</small>
+      </section>
       <button type="button" id="cancel">取消任务</button>
       <div class="options" id="finished" hidden>
         <button id="reset" type="button">继续下载</button>
@@ -127,6 +138,7 @@
       </div>
     </div>
     <p id="error" role="alert" hidden></p>
+    <a id="bili-mp4" target="_blank" rel="noopener noreferrer" hidden>打开原始 MP4 ↗</a>
   </form>
   <div class="platforms" aria-label="支持的视频平台">
     <span><svg viewBox="0 0 28 20"><rect width="28" height="20" rx="5.8" fill="#ff2541"/><path fill="white" d="M11.3 5.6 19 10l-7.7 4.4z"/></svg>YouTube</span>

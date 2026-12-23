@@ -15,7 +15,7 @@ import requests
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import YoutubeDLError
 
-from bilibili import BiliVideoError, PublicBiliBiliIE
+from bilibili import BiliVideoError, PublicBiliBiliIE, server_limited
 
 MAX_DURATION = 7200
 MAX_BYTES = 2 * 1024**3
@@ -29,6 +29,14 @@ Cancellation = Callable[[], bool]
 
 class MediaError(Exception):
     """A message that can be shown to the user without leaking URLs or logs."""
+
+
+class BiliDirectError(MediaError):
+    """The browser can request the same public video from its own network."""
+
+    def __init__(self, source):
+        super().__init__("B 站暂时限制了服务器访问，请稍后重试。")
+        self.source = source
 
 
 class Cancelled(Exception):
@@ -85,7 +93,7 @@ def _public_error(error, *, bilibili=False):
     if "drm" in reason:
         return "不支持受 DRM 保护的视频。"
     if bilibili:
-        if any(code in reason for code in ("http error 412", "http error 418", "video info: 352")):
+        if server_limited(error):
             return "B 站暂时限制了服务器访问，请稍后重试。已有文件可用「本地转换」。"
         if "no video formats" in reason or "requested format" in reason:
             return "B 站未返回可下载的音视频流，请确认视频可公开播放。"
@@ -119,15 +127,21 @@ def _extract(url, *, download=False, **options):
     }
     url = _resolve_short_link(url)
     bilibili = urlsplit(url).hostname == "www.bilibili.com"
+    extractor = None
     try:
         with YoutubeDL(settings) as ydl:
             # Platform subtitles need the original extractor's subtitle lookup.
             if bilibili and not settings.get("writesubtitles"):
-                ydl.add_info_extractor(PublicBiliBiliIE())
+                extractor = PublicBiliBiliIE(url)
+                ydl.add_info_extractor(extractor)
             info = ydl.extract_info(url, download=download)
     except BiliVideoError as exc:
         raise MediaError(str(exc)) from exc
     except (YoutubeDLError, OSError, requests.RequestException) as exc:
+        if extractor and server_limited(exc):
+            source = extractor.direct_source()
+            _check_media(source)
+            raise BiliDirectError(source) from exc
         raise MediaError(_public_error(exc, bilibili=bilibili)) from exc
     if info and "entries" in info:
         info = next(iter(info["entries"]), None)

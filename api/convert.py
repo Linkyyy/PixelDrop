@@ -4,10 +4,10 @@ import tempfile
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from exports import MEDIA_TYPES, Options, safe_title, subtitle_file
-from media_engine import MediaError, _extract
+from media_engine import BiliDirectError, MediaError, _extract
 from sources import video_url
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -138,6 +138,12 @@ def convert(request: Request, data: dict):
     temp = tempfile.TemporaryDirectory()
     try:
         return TrackResponse(temp, *fetch_tracks(url, options, Path(temp.name)))
+    except BiliDirectError as exc:
+        temp.cleanup()
+        return JSONResponse(
+            {"detail": str(exc), "code": "bili_direct", "source": exc.source},
+            status_code=422, headers={"Cache-Control": "private, no-store"},
+        )
     except MediaError as exc:
         temp.cleanup()
         raise HTTPException(422, str(exc)) from None

@@ -124,3 +124,66 @@ class BiliTests(unittest.TestCase):
                   patch.object(BiliBiliIE, "_real_extract", side_effect=ExtractorError(error, expected=True))):
                 with self.assertRaisesRegex(MediaError, reason):
                     inspect_video(WATCH)
+
+
+class BiliRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.client = self.enterContext(TestClient(app))
+        self.client.headers.update({"X-PixelDrop": "1"})
+
+    def convert(self, url=WATCH, kind="video"):
+        response = self.client.post("/api/convert", json={"url": url, "kind": kind})
+        self.assertEqual(response.status_code, 422)
+        return response
+
+    def test_share_redirect_resolved_once_and_only_canonical_id_returned(self):
+        with (patch("media_engine.requests.get") as get,
+              patch.object(BiliBiliIE, "_download_json", side_effect=ExtractorError("HTTP Error 412")),
+              patch.object(BiliBiliIE, "_real_extract", side_effect=ExtractorError("HTTP Error 418"))):
+            get.return_value.__enter__.return_value.headers = {"Location": WATCH + "?p=2&secret=private"}
+            response = self.convert("分享 https://b23.tv/sample1")
+            get.assert_called_once()
+        self.assertEqual(response.headers["Cache-Control"], "private, no-store")
+        self.assertEqual(response.json()["code"], "bili_direct")
+        self.assertEqual(response.json()["source"], {"id": BV, "part": 2, "stage": "view"})
+        self.assertNotIn("secret", response.text)
+
+    def test_partial_metadata_reused_for_play_failure(self):
+        for code in (-352, 352, -412):
+            with (self.subTest(code=code), patch.object(BiliBiliIE, "_download_json", side_effect=[
+                    {"code": 0, "data": VIEW}, {"code": code}]),
+                  patch.object(BiliBiliIE, "_real_extract", side_effect=ExtractorError("HTTP Error 412"))):
+                data = self.convert("https://www.bilibili.com/video/av123/?p=2", "speech").json()
+                self.assertEqual(data["source"], {"id": BV, "part": 2, "stage": "play",
+                                                   "cid": 22, "title": "测试视频 P2 第二集"})
+
+    def test_page_failure_preserves_av_id(self):
+        with (patch.object(BiliBiliIE, "_download_json", return_value={"code": -400}),
+              patch.object(BiliBiliIE, "_real_extract", side_effect=ExtractorError("HTTP Error 412"))):
+            data = self.convert("https://www.bilibili.com/video/av123/").json()
+            self.assertEqual(data["source"], {"id": "av123", "part": 1, "stage": "page"})
+
+    def test_cdn_failure_exposes_only_browser_media_fields(self):
+        data = playback("https://cdn.bilivideo.com")
+        data["dash"]["video"][0].update(
+            http_headers={"Cookie": "secret"}, token="secret",
+            backup_url=["https://evil.example/secret", "https://backup.bilivideo.cn/v.mp4"])
+        with (patch.object(BiliBiliIE, "_download_json", side_effect=[
+                {"code": 0, "data": VIEW}, {"code": 0, "data": data}]),
+              patch("media_engine.YoutubeDL.process_info", side_effect=ExtractorError("HTTP Error 412"))):
+            response = self.convert()
+            source = response.json()["source"]
+            self.assertEqual(source["stage"], "media")
+            self.assertNotIn("secret", response.text)
+            video = source["play"]["dash"]["video"][0]
+            self.assertEqual(video["backupUrl"], ["https://backup.bilivideo.cn/v.mp4"])
+            self.assertEqual(video["baseUrl"], "https://cdn.bilivideo.com/video.mp4")
+
+    def test_not_applied_to_access_restrictions_or_other_platforms(self):
+        for error in ("HTTP Error 429", "Login required", "geo-restricted", "DRM", "rate limit"):
+            with (self.subTest(error=error), patch.object(BiliBiliIE, "_download_json", return_value={"code": -412}),
+                  patch.object(BiliBiliIE, "_real_extract", side_effect=ExtractorError(error))):
+                self.assertNotIn("source", self.convert().json())
+        with patch("media_engine.YoutubeDL.extract_info", side_effect=ExtractorError("HTTP Error 412")):
+            self.assertNotIn("source", self.convert(kind="subtitle").json())
+            self.assertNotIn("source", self.convert("https://youtu.be/abcdefghijk").json())

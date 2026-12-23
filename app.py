@@ -146,7 +146,10 @@ async def protect(request: Request, call_next):
         "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/ "
         "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/; worker-src 'self' blob:; "
         "connect-src 'self' https://cdn.jsdelivr.net https://huggingface.co "
-        "https://*.huggingface.co https://*.hf.co; object-src 'none'; base-uri 'none'"
+        "https://*.huggingface.co https://*.hf.co "
+        "https://api.bilibili.com https://bilivideo.com https://*.bilivideo.com "
+        "https://bilivideo.cn https://*.bilivideo.cn https://hdslb.com https://*.hdslb.com "
+        "https://upos-hz-mirrorakam.akamaized.net; object-src 'none'; base-uri 'none'"
     )
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
