@@ -4,7 +4,7 @@
 
 ## 部署到 Vercel
 
-[使用 Vercel 导入 Linkyyy/videoDownload](https://vercel.com/new/import?s=https%3A%2F%2Fgithub.com%2FLinkyyy%2FvideoDownload)
+[使用 Vercel 导入 Linkyyy/PixelDrop](https://vercel.com/new/import?s=https%3A%2F%2Fgithub.com%2FLinkyyy%2FPixelDrop)
 
 在 Vercel 选择此 GitHub 仓库，根目录保留为仓库根目录，框架预设选 Other，使用仓库内的 vercel.json。点击 Deploy。无需配置网站运行密钥，请勿将用于管理部署的 Vercel Token 放入网站配置。授权 Git 集成后，main 的新提交可触发重新部署。
 
